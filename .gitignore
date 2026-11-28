@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+# Generated panels are reproducible from (spec, seed); never commit them.
+*.panel.csv
+*.panel.truth.json
