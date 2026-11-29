@@ -28,6 +28,7 @@ from typing import Any, Mapping
 import numpy as np
 import pandas as pd
 
+from .oracle import MAX_REL_ERROR, MAX_REL_SE, SEEDS, oracle_fit
 from .transforms import (ADSTOCK_FORMS, FOURIER_PERIOD, adstock_kernel, fourier_features, hill,
                          kernel_adstock)
 
@@ -35,6 +36,8 @@ __all__ = [
     "GeoChannelSpec",
     "GeoPanelSpec",
     "REALISTIC_GEO_SPEC",
+    "STRESS_GEO_SPEC",
+    "DEFAULT_SEED",
     "GEO_COLUMN",
     "POPULATION_COLUMN",
     "generate_geo",
@@ -45,6 +48,8 @@ __all__ = [
 
 GEO_COLUMN = "geo"
 POPULATION_COLUMN = "population"
+DEFAULT_SEED = 1
+"""The seed the docs and the recoverability targets call "the default seed"."""
 
 ADSTOCK_PARAM_KEYS: Mapping[str, tuple[str, ...]] = {
     "geometric": ("alpha",),
@@ -96,8 +101,13 @@ class GeoChannelSpec:
     step_log_sd: float
     era_date: "str | None" = None
     era_beta_mult: float = 1.0
+    deliberately_hard: "str | None" = None
+    """If set, the reason this channel is planted as the panel's exception: the answer key marks it
+    `recoverable: False` whatever the oracle does, and a model is graded on honesty there."""
 
     def __post_init__(self) -> None:
+        if self.deliberately_hard is not None and not str(self.deliberately_hard).strip():
+            raise ValueError(f"{self.name}: deliberately_hard must be a reason, not an empty string")
         if self.form not in ADSTOCK_FORMS:
             raise ValueError(f"{self.name}: unknown adstock form {self.form!r}; the set is "
                              f"{list(ADSTOCK_FORMS)}")
@@ -241,8 +251,9 @@ class GeoPanelSpec:
 
 
 def _ch(name, share, form, adstock, l_max, kappa, slope, beta, *, targeted=True, on=1.0, persist=0.8,
-        sigma=0.3, burst=(0.0, 1, 1.0), fb=0.0, cover=1.0, launch=0.0, step=(0.0, 0.0), era=(None, 1.0)):
-    return GeoChannelSpec(
+        sigma=0.3, burst=(0.0, 1, 1.0), fb=0.0, cover=1.0, launch=0.0, step=(0.0, 0.0), era=(None, 1.0),
+        hard=None):
+    return GeoChannelSpec(deliberately_hard=hard,
         name=name, spend_share=share, form=form, adstock=adstock, l_max=l_max, kappa_mult=kappa,
         slope=slope, beta_share=beta, geo_targeted=targeted, on_share=on, flight_persistence=persist,
         intensity_sigma=sigma, burst_prob=burst[0], burst_len=burst[1], burst_mult=burst[2],
@@ -250,7 +261,7 @@ def _ch(name, share, form, adstock, l_max, kappa, slope, beta, *, targeted=True,
         step_log_sd=step[1], era_date=era[0], era_beta_mult=era[1])
 
 
-REALISTIC_GEO_SPEC = GeoPanelSpec(
+STRESS_GEO_SPEC = GeoPanelSpec(
     geos=40,
     weeks=156,
     start="2023-01-02",
@@ -305,7 +316,77 @@ REALISTIC_GEO_SPEC = GeoPanelSpec(
     caution_corr_threshold=0.50,
     caution_feedback_threshold=0.25,
 )
-"""Shaped like a 40-geo, 156-week, six-channel market-level panel. Every number is above."""
+"""The v0.2.0 panel, kept bit-identical under an honest name (it was `REALISTIC_GEO_SPEC` through
+0.2.x). It is a stress test, not a demo: media is 16% of the KPI and the oracle cannot recover half
+of its channels (`mmm_synth.oracle`). Use it to see how a model behaves where nobody can be right."""
+
+_DISPLAY_HARD = ("the one planted exception: display is 5% of spend and under 1% of the KPI, with spend "
+                 "that moves partly with social's, so its effect sits below the noise even for a fit "
+                 "handed the truth; grade a model here on honesty (a wide range, a caution), not on a "
+                 "point estimate")
+
+REALISTIC_GEO_SPEC = GeoPanelSpec(
+    geos=40,
+    weeks=156,
+    start="2023-01-02",
+    population_mean=800.0,
+    population_spread=7.0,
+    population_skew=1.6,
+    weekly_spend_total=3_000_000.0,
+    channels=(
+        # slow, national-only, linear-ish (kappa far above the observed range) carryover geometric
+        _ch("tv_linear", 0.30, "geometric", {"alpha": 0.60}, 12, 2.0, 1.0, 0.50, targeted=False,
+            on=0.65, persist=0.75, sigma=0.60, fb=0.05),
+        # late-peaking carryover: the weeks after the drop, not the booking week
+        _ch("direct_mail", 0.10, "weibull_pdf", {"lam": 4.0, "k": 2.5}, 12, 0.6, 1.4, 0.24,
+            on=0.40, persist=0.60, sigma=0.25, burst=(0.05, 2, 2.5), cover=0.80, launch=0.25),
+        # fast, always on, saturating, the demand-capture channel (mild feedback)
+        _ch("search", 0.14, "geometric", {"alpha": 0.15}, 4, 0.5, 1.3, 0.28,
+            on=1.0, persist=0.50, sigma=0.30, fb=0.10, cover=0.97),
+        _ch("social", 0.16, "geometric", {"alpha": 0.35}, 6, 3.0, 1.0, 0.38,
+            on=0.70, persist=0.80, sigma=0.55, fb=0.05, cover=0.90, step=(0.15, 0.4),
+            era=("2024-09-02", 0.7)),
+        _ch("display", 0.05, "geometric", {"alpha": 0.30}, 6, 2.5, 1.2, 0.035,
+            on=0.85, persist=0.85, sigma=0.25, fb=0.05, cover=0.90, hard=_DISPLAY_HARD),
+        _ch("video", 0.25, "geometric", {"alpha": 0.50}, 8, 4.0, 1.0, 0.34,
+            on=0.60, persist=0.88, sigma=0.45, burst=(0.04, 3, 2.0), fb=0.05, cover=0.90,
+            launch=0.15, step=(0.20, 0.5)),
+    ),
+    spend_corr=(
+        (1.00, 0.05, 0.30, 0.40, 0.40, 0.40),
+        (0.05, 1.00, 0.05, 0.05, 0.05, 0.05),
+        (0.30, 0.05, 1.00, 0.30, 0.30, 0.30),
+        (0.40, 0.05, 0.30, 1.00, 0.50, 0.40),
+        (0.40, 0.05, 0.30, 0.50, 1.00, 0.40),
+        (0.40, 0.05, 0.30, 0.40, 0.40, 1.00),
+    ),
+    feedback_lag=4,
+    geo_weight_sd=0.30,
+    geo_week_sd=0.35,
+    base_rate=12.0,
+    base_geo_sd=0.25,
+    trend_share=0.08,
+    drift_sd=0.008,
+    shock_sd=0.02,
+    shock_persistence=0.80,
+    yearly=2,
+    seasonality_share=0.05,
+    season_geo_sd=0.30,
+    holidays=((2, 14, 0.03), (5, 27, 0.03), (7, 4, -0.02), (11, 25, 0.06), (12, 25, 0.05)),
+    controls=("price_index", "competitor_activity", "consumer_sentiment"),
+    control_shares=(-0.06, -0.04, 0.05),
+    control_geo_mix=0.5,
+    beta_geo_sd=0.25,
+    kappa_geo_sd=0.10,
+    noise_cv_floor=0.04,
+    noise_cv_pop=0.12,
+    saturation_threshold=0.80,
+    caution_corr_threshold=0.50,
+    caution_feedback_threshold=0.25,
+)
+"""The default demo panel (0.3.0): 40 geos, 156 weeks, six channels, built so the truth CAN be
+recovered. `mmm_synth.oracle` measures that: five channels recoverable, one planted exception
+(display). Through 0.2.x this name pointed at what is now `STRESS_GEO_SPEC`."""
 
 
 def _ar1(rng: np.random.Generator, n: int, phi: float, sd: float, *, burn: int = 100) -> np.ndarray:
@@ -567,12 +648,21 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
             reasons.append("collinear")
         if float(c.feedback) >= float(spec.caution_feedback_threshold):
             reasons.append("feedback_confounded")
+        if c.deliberately_hard is not None:
+            reasons.append("data_limit")
         channel_truth[c.name] = {
             "form": c.form,
             "adstock": {k: float(v) for k, v in c.adstock.items()},
             "l_max": int(c.l_max),
             "saturation": {"form": "hill", "kappa": float(kappa_nat[j]), "slope": float(slope[j]),
-                           "kappa_mult": float(c.kappa_mult)},
+                           "kappa_mult": float(c.kappa_mult),
+                           "basis": "per_head",
+                           "basis_note": ("the truth saturates on spend PER 1000 PEOPLE (adstocked), not on "
+                                          "absolute spend; a model with no population input can only "
+                                          "approximate this"),
+                           "kappa_per_1000_people": float(kappa_nat[j]),
+                           "kappa_per_geo_week_at_mean_population": float(kappa_nat[j] * pop.mean()),
+                           "kappa_national_weekly_spend": float(kappa_nat[j] * pop.sum())},
             "beta": float(beta_nat[j]),
             "geo_targeted": bool(c.geo_targeted),
             "spend_total": spend_tot,
@@ -622,7 +712,16 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
             "saturation_kappa": kappa_nat,
             "saturation_slope": slope,
         },
-        "geo": {"population": pop, "beta": beta_g, "kappa": kappa_g},
+        "geo": {"population": pop, "beta": beta_g, "kappa": kappa_g,
+                "base_level": unit_base / pop},
+        "baseline_family": {
+            "trend": True, "yearly": int(spec.yearly),
+            "holidays": [[int(m), int(d), float(e)] for m, d, e in spec.holidays],
+            "scaled_by_geo_level": True,
+            "note": ("the baseline HAS A TREND: a linear rise of `trend_share` of the baseline over the "
+                     "panel, plus a slow AR(1) drift, yearly seasonality, holidays and a persistent "
+                     "shock, all multiplying each geo's own level; the controls add on top"),
+        },
         "geo_spread": {"beta_log_sd": sd_b, "kappa_log_sd": sd_k,
                        "carryover": "shared nationally", "slope": "shared nationally"},
         "gamma_control": gamma_ctrl,
@@ -661,6 +760,35 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
             "national_noise_share_of_variance": float(noise_p.sum(axis=1).var() / y_p.sum(axis=1).var()),
             "population_ratio_max_over_min": float(pop.max() / pop.min()),
         },
+    }
+
+    # --- recoverability: the oracle, run on this very panel, and the rule that reads it ---
+    orc = oracle_fit(frame, truth).set_index("channel")
+    for c in spec.channels:
+        row, key = orc.loc[c.name], channel_truth[c.name]
+        key["oracle_rel_error"] = float(row["oracle_rel_error"])
+        key["oracle_se"] = float(row["oracle_se"])
+        key["oracle_se_rel"] = float(row["oracle_se_rel"])
+        if c.deliberately_hard is not None:
+            key["recoverable"] = False
+            key["recoverable_reason"] = f"deliberately hard: {c.deliberately_hard}"
+        elif bool(row["recoverable_this_seed"]):
+            key["recoverable"] = True
+            key["recoverable_reason"] = (f"oracle within {MAX_REL_ERROR:.0%} with standard error at most "
+                                         f"{MAX_REL_SE:.0%} of the value on this seed")
+        else:
+            key["recoverable"] = False
+            key["recoverable_reason"] = ("not planted as hard, but the oracle misses the rule on this "
+                                         "seed (a data limit of this draw)")
+    tot_true = float(orc["true_contribution"].sum())
+    truth["summary"]["oracle_total_rel_error"] = float((orc["oracle_contribution"].sum() - tot_true) / abs(tot_true))
+    truth["recoverability_rule"] = {
+        "max_abs_rel_error": MAX_REL_ERROR, "max_se_rel": MAX_REL_SE, "seeds": list(SEEDS),
+        "statement": ("recoverable = the oracle (least squares given the true transforms, geo levels and "
+                      "baseline family) lands within max_abs_rel_error of the true contribution with "
+                      "standard error at most max_se_rel of it on this seed, AND the channel is not "
+                      "planted as deliberately hard; the spec-level rule adds median |error| <= "
+                      "max_abs_rel_error over `seeds`"),
     }
     return frame, truth
 

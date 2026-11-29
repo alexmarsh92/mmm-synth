@@ -24,8 +24,8 @@ model's credible intervals actually contain the truth.
 ## Install
 
 ```bash
-pip install "mmm-synth @ git+https://github.com/alexmarsh92/mmm-synth@v0.1.0"
-pip install "mmm-synth[pymc] @ git+https://github.com/alexmarsh92/mmm-synth@v0.1.0"   # + adapter
+pip install "mmm-synth @ git+https://github.com/alexmarsh92/mmm-synth@v0.3.0"
+pip install "mmm-synth[pymc] @ git+https://github.com/alexmarsh92/mmm-synth@v0.3.0"   # + adapter
 ```
 
 Not on PyPI. Python 3.10+, numpy and pandas only for the core.
@@ -87,27 +87,44 @@ Estimates must be in the truth's units. There is no built-in bar: what counts as
 depends on panel length, noise and the decision the model feeds, so `Tolerances` has no
 defaults. The values above are an example only.
 
-## Realistic market-level panels (0.2.0)
+## Realistic market-level panels (0.2.0, recoverable by default since 0.3.0)
 
-The national generator above is deliberately easy. `generate_geo` makes a panel that is hard
-the way real market-level data is hard: 40 geos of very different size, flighted and correlated
+The national generator above is deliberately easy. `generate_geo` makes a panel with the
+features of real market-level data: 40 geos of very different size, flighted and correlated
 spend, planners who spend more when demand is already high, a national-only channel, slow and
-late-peaking carryover, channels that saturate inside their range and channels that do not, and
-an effect that shifts at a date. The answer key records all of it.
+late-peaking carryover, channels that saturate inside their range and channels that do not, an
+effect that shifts at a date, and a baseline with a trend. The answer key records all of it.
+
+**The default panel's truth can be recovered, and the key says how well.** `mmm_synth.oracle` is
+least squares handed the true transforms; if even it cannot recover a channel, no model can on
+that panel. On `REALISTIC_GEO_SPEC` five of six channels are recoverable (oracle within 15%,
+standard error within 15% of the value) and one, `display`, is the planted exception, flagged
+`recoverable: False` with its reason: grade a model there on honesty (a wide range, a caution),
+not on a point. `contribution_recovery` reports a model's error beside the oracle's, so a grader
+can say "model fault" or "data limit". **The truth saturates per head (spend per 1000 people), not
+on absolute spend**; a model with no population input can only approximate it, and the key states
+the half-saturation in per-head, per-geo-week and national units.
+
+**Breaking in 0.3.0:** `REALISTIC_GEO_SPEC` now names the recoverable panel. The 0.2.0 panel, which
+the oracle cannot recover on most channels, is `STRESS_GEO_SPEC`, bit-identical to what
+`REALISTIC_GEO_SPEC` produced in 0.2.x. See `CHANGELOG.md`.
 
 ```python
-from mmm_synth import REALISTIC_GEO_SPEC, generate_geo, flag_recovery, geo_contribution_recovery
+from mmm_synth import (REALISTIC_GEO_SPEC, generate_geo, flag_recovery, geo_contribution_recovery,
+                       oracle_over_seeds)
 
 frame, truth = generate_geo(REALISTIC_GEO_SPEC, seed=1)   # one row per (week, geo)
-truth["channel_truth"]["search"]       # roi, marginal roi, saturates inside range?, caution reasons
+truth["channel_truth"]["search"]       # roi, saturation basis and units, oracle error, recoverable?
 truth["confounding"]                   # the feedback mechanism, its lag, per-channel strength
 geo_contribution_recovery(truth, my_geo_contribution)      # (T, G, C) or (D, T, G, C)
 flag_recovery(truth, saturates=my_flags, caution=my_cautions)
+oracle_over_seeds(REALISTIC_GEO_SPEC)  # the oracle's error and SE per channel over seeds 1 to 12
 ```
 
-Design and the planted features are in `docs/geo-realistic.md`. `examples/geo_desk_check.py`
+Design, the planted features and the oracle tables are in `docs/geo-realistic.md`;
+`python examples/recoverability_table.py [stress]` reprints them. `examples/geo_desk_check.py`
 shows, without fitting anything Bayesian, that plain least squares given the true transforms
-still misattributes several channels. `examples/panel_summary.py` puts any long panel's summary
+still misattributes several channels of the stress panel. `examples/panel_summary.py` puts any long panel's summary
 shape next to another's. Carryover now also comes as delayed and Weibull (PDF and CDF) kernels,
 pinned to pymc-marketing 1.3.0's evaluated graph in `tests/test_adstock_forms_parity.py`.
 

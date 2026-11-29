@@ -9,11 +9,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mmm_synth import (REALISTIC_GEO_SPEC, GeoPanelSpec, channel_contribution_from_truth, generate_geo,
+from mmm_synth import (STRESS_GEO_SPEC, GeoPanelSpec, channel_contribution_from_truth, generate_geo,
                        read_frame, read_truth, write)
 from mmm_synth.panel import _jsonable as _jsonable_for_compare
 
-SPEC = REALISTIC_GEO_SPEC
+SPEC = STRESS_GEO_SPEC
 SEEDS = (1, 2, 3)
 NAMES = SPEC.channel_names
 

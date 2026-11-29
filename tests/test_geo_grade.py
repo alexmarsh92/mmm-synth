@@ -6,10 +6,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mmm_synth import (REALISTIC_GEO_SPEC, Tolerances, contribution_recovery, flag_recovery,
+from mmm_synth import (STRESS_GEO_SPEC, Tolerances, contribution_recovery, flag_recovery,
                        generate_geo, geo_contribution_recovery, grade, parameter_recovery)
 
-NAMES = REALISTIC_GEO_SPEC.channel_names
+NAMES = STRESS_GEO_SPEC.channel_names
 TOL = Tolerances(
     param_rel_error={"adstock_alpha": 0.2, "adstock_lam": 0.2, "adstock_theta": 0.2,
                      "saturation_beta": 0.2, "saturation_slope": 0.2},
@@ -18,7 +18,7 @@ TOL = Tolerances(
 
 @pytest.fixture(scope="module")
 def panel():
-    return generate_geo(REALISTIC_GEO_SPEC, seed=4)
+    return generate_geo(STRESS_GEO_SPEC, seed=4)
 
 
 def perfect_flags(truth):
