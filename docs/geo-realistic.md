@@ -119,7 +119,9 @@ OLS can be). Measured on `REALISTIC_GEO_SPEC`, seeds 1 to 12:
 
 - Realised national weekly spend correlation (seed 1): 0.5 to 0.7 among tv, social, display,
   0.34 to 0.51 for search and video with the others, about 0 for direct mail (planted
-  independent). Mean absolute off-diagonal 0.36 (Meridian sample: 0.46).
+  independent). Mean absolute off-diagonal 0.36 on seed 1, the high end: across seeds 1 to 12
+  it runs 0.18 to 0.36, typically about 0.26 (Meridian sample: 0.46). The stated 0.47 is the
+  latent correlation; flighting and dark weeks dilute what is realised, and `truth` stores both.
 - Media is 15 to 17% of the KPI. Within-geo noise is 75 to 83% of the variance once geo size is
   removed; at national level it is 20%.
 - Least squares with the true kernel and curve, geo intercepts, trend, season and controls
@@ -144,7 +146,7 @@ sample:
 | geo KPI log sd around a 13-week mean (median) | 0.32 | 0.27 |
 | share of within-geo log KPI variance common to all geos by week | 0.05 | 0.08 |
 | zero-spend share of geo-weeks | 3% to 64% | 3% (search) to 66% (direct mail) |
-| mean abs. national spend correlation | 0.46 | 0.36 |
+| mean abs. national spend correlation | 0.46 | 0.36 (seed 1; 0.18 to 0.36 over seeds 1 to 12) |
 | spend mix, largest channel | 40% | 30% |
 
 Known gaps: the default spec is flightier than Meridian on direct mail and video, and a little
