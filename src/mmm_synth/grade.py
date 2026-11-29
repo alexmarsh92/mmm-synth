@@ -12,6 +12,16 @@ Three questions, each answered as a tidy table with one row per channel (and par
 
 Estimates may be point values, shape (C,) or (T, C), or posterior draws with a leading draw
 axis, shape (D, C) or (D, T, C). Intervals and coverage need draws.
+
+Geo panels (`generate_geo`) add three things, all optional:
+
+- `contribution_recovery` takes the estimate either national, (T, C) / (D, T, C), or geo
+  resolved, (T, G, C) / (D, T, G, C), and grades the national roll-up.
+- `geo_contribution_recovery` grades the geo-resolved estimate: per channel, the error of
+  per-geo totals and how well they rank the geos.
+- `flag_recovery` asks whether the model's "diminishing returns seen inside the observed
+  spend" and "caution" flags match what was planted. `grade(..., flags=)` turns each
+  mismatch into a failed check.
 """
 
 from __future__ import annotations
@@ -30,6 +40,8 @@ __all__ = [
     "interval_coverage",
     "parameter_recovery",
     "contribution_recovery",
+    "geo_contribution_recovery",
+    "flag_recovery",
     "grade",
 ]
 
@@ -67,6 +79,36 @@ def _split(values, point_ndim: int) -> "tuple[np.ndarray, np.ndarray | None]":
                      f"(draws first), got shape {a.shape}")
 
 
+def _geo_split(values, truth: Mapping[str, Any]):
+    """Return `(national point, national draws|None, geo point|None, geo draws|None)`.
+
+    Accepts (T, C), (D, T, C), (T, G, C) or (D, T, G, C) against a geo truth. A shape that fits
+    two readings raises rather than guessing.
+    """
+    a = np.asarray(values, dtype=float)
+    T, G, C = np.asarray(truth["components"]["channel"]).shape
+    readings = []
+    if a.shape == (T, C):
+        readings.append("national_point")
+    if a.ndim == 3 and a.shape[1:] == (T, C):
+        readings.append("national_draws")
+    if a.shape == (T, G, C):
+        readings.append("geo_point")
+    if a.ndim == 4 and a.shape[1:] == (T, G, C):
+        readings.append("geo_draws")
+    if len(readings) != 1:
+        raise ValueError(f"contribution shape {a.shape} must be exactly one of (T, C) / (D, T, C) / "
+                         f"(T, G, C) / (D, T, G, C) with T={T}, G={G}, C={C}; it fits {readings or 'none'}")
+    kind = readings[0]
+    if kind == "national_point":
+        return a, None, None, None
+    if kind == "national_draws":
+        return a.mean(axis=0), a, None, None
+    if kind == "geo_point":
+        return a.sum(axis=1), None, a, None
+    return a.mean(axis=0).sum(axis=1), a.sum(axis=2), a.mean(axis=0), a
+
+
 def parameter_recovery(truth: Mapping[str, Any], estimates: Mapping[str, Any], *,
                        prob: float = 0.9) -> pd.DataFrame:
     """One row per (parameter, channel) for every parameter named in `estimates`.
@@ -87,6 +129,8 @@ def parameter_recovery(truth: Mapping[str, Any], estimates: Mapping[str, Any], *
             raise ValueError(f"{name}: estimate shape {point.shape} != truth shape {true.shape}")
         lo, hi = interval(draws, prob) if draws is not None else (np.full_like(true, np.nan),) * 2
         for i, ch in enumerate(channels):
+            if np.isnan(true[i]):  # the parameter does not exist for this channel's form
+                continue
             rows.append({
                 "parameter": name,
                 "channel": ch,
@@ -111,7 +155,11 @@ def contribution_recovery(frame: pd.DataFrame, truth: Mapping[str, Any], contrib
     """
     channels = list(truth["channels"])
     true = np.asarray(truth["components"]["channel"], dtype=float)
-    point, draws = _split(contribution, 2)
+    if true.ndim == 3:  # geo truth (T, G, C): grade the national roll-up
+        true = true.sum(axis=1)
+        point, draws, _, _ = _geo_split(contribution, truth)
+    else:
+        point, draws = _split(contribution, 2)
     if point.shape != true.shape:
         raise ValueError(f"contribution shape {point.shape} != truth shape {true.shape} (T, C)")
     spend = frame[channels].to_numpy(dtype=float).sum(axis=0)
@@ -141,6 +189,76 @@ def contribution_recovery(frame: pd.DataFrame, truth: Mapping[str, Any], contrib
     return pd.DataFrame(rows)
 
 
+def geo_contribution_recovery(truth: Mapping[str, Any], contribution) -> pd.DataFrame:
+    """One row per channel: how well a geo-resolved estimate recovers each geo's total.
+
+    `contribution` is geo resolved, (T, G, C) or (D, T, G, C), on the original target scale.
+    Columns: `geo_median_abs_rel_error` (median over geos of |est - true| / true for the
+    geo's panel total) and `geo_total_corr` (Pearson correlation of per-geo totals with the
+    truth, which says whether the model ranks the geos right even if its level is off).
+    """
+    if np.asarray(truth["components"]["channel"]).ndim != 3:
+        raise ValueError("geo_contribution_recovery needs a geo truth (from generate_geo)")
+    _, _, point, _ = _geo_split(contribution, truth)
+    if point is None:
+        raise ValueError("geo_contribution_recovery needs a geo-resolved estimate, (T, G, C) or "
+                         "(D, T, G, C); got a national one")
+    true = np.asarray(truth["components"]["channel"], dtype=float).sum(axis=0)  # (G, C)
+    est = point.sum(axis=0)
+    rows = []
+    for i, ch in enumerate(truth["channels"]):
+        rel = np.abs(_rel(est[:, i], true[:, i]))
+        flat = np.ptp(est[:, i]) == 0 or np.ptp(true[:, i]) == 0
+        rows.append({
+            "channel": ch,
+            "geo_median_abs_rel_error": float(np.nanmedian(rel)),
+            "geo_total_corr": float("nan") if flat else float(np.corrcoef(est[:, i], true[:, i])[0, 1]),
+        })
+    return pd.DataFrame(rows)
+
+
+def _flag_values(flags, channels, what: str) -> dict[str, bool]:
+    if isinstance(flags, Mapping):
+        if set(flags) != set(channels):
+            raise ValueError(f"{what}: name every channel exactly once; got {sorted(flags)}, "
+                             f"expected {sorted(channels)}")
+        return {c: bool(flags[c]) for c in channels}
+    vals = list(flags)
+    if len(vals) != len(channels):
+        raise ValueError(f"{what}: expected {len(channels)} flags (one per channel), got {len(vals)}")
+    return {c: bool(v) for c, v in zip(channels, vals)}
+
+
+def flag_recovery(truth: Mapping[str, Any], *, saturates=None, caution=None) -> pd.DataFrame:
+    """Do a model's flags match what was planted? One row per (flag, channel).
+
+    - `saturates`: per channel, True if the model sees diminishing returns INSIDE the observed
+      spend range (False is "no diminishing returns seen"). Truth: the channel's
+      `saturates_within_observed_range`.
+    - `caution`: per channel, True if the model warns that the channel's result is not
+      reliable. Truth: `caution_warranted` (national-only spend, collinearity, or demand
+      feedback; the reasons are in `caution_reasons`).
+
+    Each is a mapping by channel name or a sequence in `truth["channels"]` order. Give either or both.
+    """
+    if "channel_truth" not in truth:
+        raise ValueError("flag_recovery needs a geo truth with a `channel_truth` answer key")
+    if saturates is None and caution is None:
+        raise ValueError("give `saturates`, `caution`, or both")
+    channels = list(truth["channels"])
+    rows = []
+    for flag, given, key in (("saturates_within_range", saturates, "saturates_within_observed_range"),
+                             ("caution", caution, "caution_warranted")):
+        if given is None:
+            continue
+        model = _flag_values(given, channels, flag)
+        for ch in channels:
+            true = bool(truth["channel_truth"][ch][key])
+            rows.append({"flag": flag, "channel": ch, "truth": true, "model": model[ch],
+                         "match": model[ch] == true})
+    return pd.DataFrame(rows)
+
+
 @dataclass(frozen=True)
 class Tolerances:
     """Your pass/fail bar. Every field is required; there is no default bar.
@@ -151,14 +269,20 @@ class Tolerances:
     - `share_abs_error`: max |error| of each channel's contribution share, in share points.
     - `min_weekly_coverage`: lowest acceptable fraction of weeks whose true contribution falls
       in the model's interval. Use None to skip (e.g. for point estimates).
+    - `min_geo_total_corr`: lowest acceptable correlation of per-geo channel totals with the
+      truth (geo panels, graded only when a `geo_contribution_recovery` table is given to
+      `grade`). None, the one field with a default, skips it.
     """
 
     param_rel_error: Mapping[str, float]
     contribution_rel_error: float
     share_abs_error: float
     min_weekly_coverage: "float | None"
+    min_geo_total_corr: "float | None" = None
 
     def __post_init__(self) -> None:
+        if self.min_geo_total_corr is not None and not -1 <= self.min_geo_total_corr <= 1:
+            raise ValueError("min_geo_total_corr must be in [-1, 1] or None")
         for k, v in dict(self.param_rel_error).items():
             if not v > 0:
                 raise ValueError(f"param_rel_error[{k!r}] must be > 0, got {v!r}")
@@ -190,9 +314,23 @@ class GradeReport:
 
 
 def grade(params: "pd.DataFrame | None", contributions: "pd.DataFrame | None",
-          tol: Tolerances) -> GradeReport:
-    """Apply `tol` to the tables from `parameter_recovery` and `contribution_recovery`."""
+          tol: Tolerances, *, flags: "pd.DataFrame | None" = None,
+          geo: "pd.DataFrame | None" = None) -> GradeReport:
+    """Apply `tol` to the tables from `parameter_recovery` and `contribution_recovery`.
+
+    `flags` (from `flag_recovery`) adds one check per flag, passing only on a match. `geo` (from
+    `geo_contribution_recovery`) is graded against `tol.min_geo_total_corr` when that is set.
+    """
     checks: list[Check] = []
+    if flags is not None:
+        for row in flags.itertuples(index=False):
+            checks.append(Check(f"{row.flag} flag matches truth", row.channel, float(row.match), 1.0,
+                                bool(row.match)))
+    if geo is not None and tol.min_geo_total_corr is not None:
+        for row in geo.itertuples(index=False):
+            v = row.geo_total_corr
+            checks.append(Check("geo total corr", row.channel, v, tol.min_geo_total_corr,
+                                bool(v >= tol.min_geo_total_corr)))  # NaN compares False: a flat estimate fails
     if params is not None:
         for row in params.itertuples(index=False):
             limit = dict(tol.param_rel_error).get(row.parameter)

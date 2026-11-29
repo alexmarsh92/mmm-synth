@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mmm-synth"
-version = "0.1.0"
+version = "0.2.0"
 description = "Synthetic marketing-mix-model panels with known ground truth, and helpers that grade whether a model recovers it."
 readme = "README.md"
 license = "MIT"

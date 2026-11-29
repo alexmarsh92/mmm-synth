@@ -87,6 +87,30 @@ Estimates must be in the truth's units. There is no built-in bar: what counts as
 depends on panel length, noise and the decision the model feeds, so `Tolerances` has no
 defaults. The values above are an example only.
 
+## Realistic market-level panels (0.2.0)
+
+The national generator above is deliberately easy. `generate_geo` makes a panel that is hard
+the way real market-level data is hard: 40 geos of very different size, flighted and correlated
+spend, planners who spend more when demand is already high, a national-only channel, slow and
+late-peaking carryover, channels that saturate inside their range and channels that do not, and
+an effect that shifts at a date. The answer key records all of it.
+
+```python
+from mmm_synth import REALISTIC_GEO_SPEC, generate_geo, flag_recovery, geo_contribution_recovery
+
+frame, truth = generate_geo(REALISTIC_GEO_SPEC, seed=1)   # one row per (week, geo)
+truth["channel_truth"]["search"]       # roi, marginal roi, saturates inside range?, caution reasons
+truth["confounding"]                   # the feedback mechanism, its lag, per-channel strength
+geo_contribution_recovery(truth, my_geo_contribution)      # (T, G, C) or (D, T, G, C)
+flag_recovery(truth, saturates=my_flags, caution=my_cautions)
+```
+
+Design and the planted features are in `docs/geo-realistic.md`. `examples/geo_desk_check.py`
+shows, without fitting anything Bayesian, that plain least squares given the true transforms
+still misattributes several channels. `examples/panel_summary.py` puts any long panel's summary
+shape next to another's. Carryover now also comes as delayed and Weibull (PDF and CDF) kernels,
+pinned to pymc-marketing 1.3.0's evaluated graph in `tests/test_adstock_forms_parity.py`.
+
 ## Demo: does pymc-marketing recover the truth?
 
 `examples/recover_pymc_marketing.py` generates a 104-week, three-channel logistic panel, fits

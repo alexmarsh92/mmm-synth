@@ -360,6 +360,10 @@ _ARRAY_KEYS = ("gamma_control", "gamma_fourier", "carry", "mu", "noise")
 def read_truth(path) -> dict[str, Any]:
     """Load a truth JSON written by `write()`, turning its numeric lists back into arrays."""
     truth = json.loads(Path(path).read_text(encoding="utf-8"))
+    if truth.get("kind") == "geo":
+        from .geo import restore_geo_truth
+
+        return restore_geo_truth(truth)
     truth["channels"] = tuple(truth["channels"])
     truth["controls"] = tuple(truth["controls"])
     truth["params"] = {k: np.asarray(v, dtype=float) for k, v in truth["params"].items()}
