@@ -14,7 +14,8 @@ Per geo g, week t, channel c (all spend and KPI scale with the geo's population 
     contribution    = pop[g] * beta[g, c] * era[t, c] * hill(ad, kappa[g, c], slope[c])
     mu[t, g]        = baseline (rate * geo factor * (trend + drift + season + holidays + shock))
                       + sum_c contribution + controls
-    y[t, g]         = mu + Normal(0, mu * cv[g])      cv falls with population
+    y[t, g]         = mu * LogNormal(-cv^2/2, cv)     mean-one multiplicative noise, so y > 0 and
+                                                      E[y] = mu; cv[g] falls with population
 
 Every number is a field of `GeoPanelSpec`. The generator needs only numpy and pandas.
 """
@@ -259,17 +260,17 @@ REALISTIC_GEO_SPEC = GeoPanelSpec(
     weekly_spend_total=3_000_000.0,
     channels=(
         _ch("tv_linear", 0.30, "geometric", {"alpha": 0.80}, 16, 4.0, 1.0, 0.12, targeted=False,
-            on=0.70, persist=0.90, sigma=0.25, fb=0.15),
+            on=0.85, persist=0.90, sigma=0.20, fb=0.15),
         _ch("direct_mail", 0.10, "weibull_pdf", {"lam": 4.0, "k": 2.5}, 12, 0.5, 1.4, 0.10,
-            on=0.35, persist=0.60, sigma=0.30, burst=(0.05, 2, 2.5), cover=0.80, launch=0.25),
-        _ch("search", 0.12, "geometric", {"alpha": 0.15}, 4, 0.6, 1.2, 0.10,
-            on=1.0, persist=0.50, sigma=0.30, fb=0.45, cover=0.97),
+            on=0.40, persist=0.60, sigma=0.25, burst=(0.05, 2, 2.5), cover=0.80, launch=0.25),
+        _ch("search", 0.12, "geometric", {"alpha": 0.15}, 4, 0.4, 1.3, 0.10,
+            on=1.0, persist=0.50, sigma=0.20, fb=0.45, cover=0.97),
         _ch("social", 0.14, "geometric", {"alpha": 0.35}, 6, 3.0, 1.0, 0.05,
-            on=0.60, persist=0.90, sigma=0.35, fb=0.10, cover=0.85, step=(0.15, 0.5)),
+            on=0.75, persist=0.90, sigma=0.25, fb=0.10, cover=0.85, step=(0.15, 0.5)),
         _ch("display", 0.14, "geometric", {"alpha": 0.30}, 6, 2.5, 1.2, 0.05,
-            on=0.75, persist=0.85, sigma=0.35, fb=0.10, cover=0.90, era=("2024-09-02", 0.5)),
+            on=0.85, persist=0.85, sigma=0.25, fb=0.10, cover=0.90, era=("2024-09-02", 0.5)),
         _ch("video", 0.20, "delayed", {"alpha": 0.5, "theta": 2.0}, 8, 0.7, 1.5, 0.08,
-            on=0.55, persist=0.93, sigma=0.30, burst=(0.03, 3, 2.0), fb=0.15, cover=0.90,
+            on=0.65, persist=0.93, sigma=0.25, burst=(0.03, 3, 2.0), fb=0.15, cover=0.90,
             launch=0.15, step=(0.20, 0.5)),
     ),
     spend_corr=(
@@ -285,21 +286,21 @@ REALISTIC_GEO_SPEC = GeoPanelSpec(
     geo_week_sd=0.35,
     base_rate=12.0,
     base_geo_sd=0.25,
-    trend_share=0.15,
-    drift_sd=0.03,
-    shock_sd=0.04,
+    trend_share=0.08,
+    drift_sd=0.02,
+    shock_sd=0.03,
     shock_persistence=0.80,
     yearly=2,
-    seasonality_share=0.10,
+    seasonality_share=0.05,
     season_geo_sd=0.30,
-    holidays=((2, 14, 0.05), (5, 27, 0.04), (7, 4, -0.03), (11, 25, 0.12), (12, 25, 0.08)),
+    holidays=((2, 14, 0.03), (5, 27, 0.03), (7, 4, -0.02), (11, 25, 0.06), (12, 25, 0.05)),
     controls=("price_index", "competitor_activity", "consumer_sentiment"),
     control_shares=(-0.06, -0.04, 0.05),
     control_geo_mix=0.5,
     beta_geo_sd=0.25,
     kappa_geo_sd=0.10,
-    noise_cv_floor=0.05,
-    noise_cv_pop=0.12,
+    noise_cv_floor=0.08,
+    noise_cv_pop=0.22,
     saturation_threshold=0.80,
     caution_corr_threshold=0.50,
     caution_feedback_threshold=0.25,
@@ -518,7 +519,9 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
     }
     mu = sum(parts.values()) + contrib.sum(axis=2) + ctrl_contrib.sum(axis=2)
     cv = np.sqrt(float(spec.noise_cv_floor) ** 2 + float(spec.noise_cv_pop) ** 2 / (pop / pop.mean()))
-    noise = stream(31).normal(size=(full, G)) * mu * cv
+    # mean-zero multiplicative noise: E[y] = mu, and y stays positive however small the geo
+    z = stream(31).normal(size=(full, G))
+    noise = mu * (np.exp(cv * z - cv**2 / 2.0) - 1.0)
     y = mu + noise
 
     # --- frame, t-major then geo ---

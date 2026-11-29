@@ -214,7 +214,9 @@ def test_media_is_a_minority_of_the_kpi_and_noise_is_stated(seed):
     _, truth = generate_geo(SPEC, seed=seed)
     s = truth["summary"]
     assert 0.08 < s["media_share_of_kpi"] < 0.35
-    assert 0.0 < s["within_geo_noise_share_of_variance"] < 0.6
+    # geo-week data is mostly noise once geo size is removed; the share is stated, not hidden
+    assert 0.5 < s["within_geo_noise_share_of_variance"] < 0.9
+    assert s["national_noise_share_of_variance"] < 0.3  # aggregating 40 geos averages most of it out
     assert truth["noise_cv"].min() >= SPEC.noise_cv_floor
     np.testing.assert_allclose(truth["noise_cv"], np.sqrt(
         SPEC.noise_cv_floor**2 + SPEC.noise_cv_pop**2 / (truth["geo"]["population"] / truth["geo"]["population"].mean())))
