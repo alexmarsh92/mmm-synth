@@ -163,6 +163,8 @@ def contribution_recovery(frame: pd.DataFrame, truth: Mapping[str, Any], contrib
     if point.shape != true.shape:
         raise ValueError(f"contribution shape {point.shape} != truth shape {true.shape} (T, C)")
     spend = frame[channels].to_numpy(dtype=float).sum(axis=0)
+    ct = truth.get("channel_truth", {})
+    with_oracle = bool(ct) and all("oracle_rel_error" in ct.get(ch, {}) for ch in channels)
     true_tot, est_tot = true.sum(axis=0), point.sum(axis=0)
     true_share, est_share = true_tot / true_tot.sum(), est_tot / est_tot.sum()
     if draws is not None:
@@ -173,7 +175,7 @@ def contribution_recovery(frame: pd.DataFrame, truth: Mapping[str, Any], contrib
         weekly = [None] * len(channels)
     rows = []
     for i, ch in enumerate(channels):
-        rows.append({
+        row = {
             "channel": ch,
             "true_total": true_tot[i],
             "est_total": est_tot[i],
@@ -185,7 +187,22 @@ def contribution_recovery(frame: pd.DataFrame, truth: Mapping[str, Any], contrib
             "true_roi": true_tot[i] / spend[i],
             "est_roi": est_tot[i] / spend[i],
             "weekly_coverage": weekly[i],
-        })
+        }
+        if with_oracle:  # the model's error BESIDE what least squares gets given the true transforms
+            from .oracle import MAX_REL_ERROR
+
+            rec = bool(ct[ch]["recoverable"])
+            miss = abs(row["total_rel_error"]) > MAX_REL_ERROR
+            row.update({
+                "oracle_rel_error": float(ct[ch]["oracle_rel_error"]),
+                "oracle_se_rel": float(ct[ch]["oracle_se_rel"]),
+                "recoverable": rec,
+                "reading": ("data limit: the oracle cannot recover this channel, so grade honesty (a wide "
+                            "range, a caution), not the point" if not rec else
+                            "model fault: the oracle recovers this channel and the model does not" if miss
+                            else "recovered"),
+            })
+        rows.append(row)
     return pd.DataFrame(rows)
 
 
@@ -318,6 +335,10 @@ def grade(params: "pd.DataFrame | None", contributions: "pd.DataFrame | None",
           geo: "pd.DataFrame | None" = None) -> GradeReport:
     """Apply `tol` to the tables from `parameter_recovery` and `contribution_recovery`.
 
+    A channel the answer key marks `recoverable: False` (the oracle cannot recover it) is not
+    graded on point error: its only check is that the model's interval covers the truth (when the
+    estimate has draws). The table's `reading` column says which side of the line each channel is on.
+
     `flags` (from `flag_recovery`) adds one check per flag, passing only on a match. `geo` (from
     `geo_contribution_recovery`) is graded against `tol.min_geo_total_corr` when that is set.
     """
@@ -341,6 +362,13 @@ def grade(params: "pd.DataFrame | None", contributions: "pd.DataFrame | None",
                                 bool(v <= limit)))
     if contributions is not None:
         for row in contributions.itertuples(index=False):
+            if hasattr(row, "recoverable") and not bool(row.recoverable):
+                # a channel the oracle cannot recover is graded on honesty: does the model's range
+                # contain the truth? A point estimate has no range, so no check applies.
+                if row.total_covered is not None:
+                    checks.append(Check("range covers truth (channel not recoverable)", row.channel,
+                                        float(row.total_covered), 1.0, bool(row.total_covered)))
+                continue
             v = abs(row.total_rel_error)
             checks.append(Check("contribution rel error", row.channel, v,
                                 tol.contribution_rel_error, bool(v <= tol.contribution_rel_error)))

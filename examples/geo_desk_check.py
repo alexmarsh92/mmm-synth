@@ -1,6 +1,6 @@
-"""Desk check that the default geo panel is hard, with no Bayesian fit anywhere.
+"""Desk check that the STRESS geo panel (the v0.2.0 default) is hard, with no Bayesian fit anywhere.
 
-Prints, for REALISTIC_GEO_SPEC: the correlations between channels, how much of the KPI media
+Prints, for STRESS_GEO_SPEC: the correlations between channels, how much of the KPI media
 explains, and how well plain least squares recovers each channel's share of the truth. The
 least-squares runs are as generous as least squares can be: they are handed the TRUE carryover
 kernel and the TRUE saturation curve, and only the channel scale is estimated.
@@ -22,7 +22,7 @@ import argparse
 import numpy as np
 import pandas as pd
 
-from mmm_synth import REALISTIC_GEO_SPEC, generate_geo
+from mmm_synth import STRESS_GEO_SPEC, generate_geo
 from mmm_synth.transforms import adstock_kernel, fourier_features, hill, kernel_adstock
 
 pd.set_option("display.width", 200)
@@ -101,7 +101,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--seeds", default="1,2,3,4,5")
     seeds = [int(s) for s in ap.parse_args().seeds.split(",")]
-    spec = REALISTIC_GEO_SPEC
+    spec = STRESS_GEO_SPEC
     frame, truth = generate_geo(spec, seed=seeds[0])
     ch = list(spec.channel_names)
     nat = frame.groupby("t")[ch].sum()
