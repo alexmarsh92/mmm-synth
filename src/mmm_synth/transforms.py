@@ -13,7 +13,14 @@ import numpy as np
 __all__ = [
     "SATURATION_FORMS",
     "FOURIER_PERIOD",
+    "ADSTOCK_FORMS",
     "adstock_weights",
+    "delayed_weights",
+    "weibull_weights",
+    "adstock_kernel",
+    "kernel_adstock",
+    "delayed_adstock",
+    "weibull_adstock",
     "geometric_adstock",
     "hill",
     "logistic",
@@ -61,6 +68,97 @@ def geometric_adstock(x, alpha, l_max: int, *, normalize: bool = True) -> np.nda
     for k in range(int(l_max)):
         out[k:] += xb[: T - k] * w[..., k]
     return out
+
+
+ADSTOCK_FORMS: tuple[str, ...] = ("geometric", "delayed", "weibull_pdf", "weibull_cdf")
+"""The closed set of carryover forms `adstock_kernel` can build."""
+
+
+def delayed_weights(alpha, theta, l_max: int, *, normalize: bool = True) -> np.ndarray:
+    """Delayed kernel `alpha ** ((lag - theta) ** 2)` for lags 0..l_max-1.
+
+    The peak sits at `theta`; `alpha` in [0, 1) sets how fast the weight falls away on either
+    side. Broadcasts over the shared shape of `alpha` and `theta`.
+    """
+    if int(l_max) < 1:
+        raise ValueError(f"l_max must be >= 1, got {l_max!r}")
+    a, th = np.broadcast_arrays(np.asarray(alpha, dtype=float), np.asarray(theta, dtype=float))
+    w = a[..., None] ** ((np.arange(int(l_max), dtype=float) - th[..., None]) ** 2)
+    if normalize:
+        w = w / w.sum(axis=-1, keepdims=True)
+    return w
+
+
+def weibull_weights(lam, k, l_max: int, *, kind: str = "pdf", normalize: bool = True) -> np.ndarray:
+    """Weibull kernel for lags 0..l_max-1, `lam` the scale and `k` the shape.
+
+    `kind="pdf"`: the Weibull density at t = 1..l_max, rescaled to run from 0 to 1 (min-max),
+    which gives a rise-then-fade for `k > 1`.
+    `kind="cdf"`: the running product of the survival function `exp(-(t/lam)**k)` at
+    t = 1..l_max-1, started at 1. This is the upstream definition, a cumulative product of
+    survival values, not the survival function itself.
+    """
+    if int(l_max) < 1:
+        raise ValueError(f"l_max must be >= 1, got {l_max!r}")
+    lam_a, k_a = np.broadcast_arrays(np.asarray(lam, dtype=float), np.asarray(k, dtype=float))
+    lam_a, k_a = lam_a[..., None], k_a[..., None]
+    if kind == "pdf":
+        t = np.arange(int(l_max), dtype=float) + 1.0
+        w = (k_a / lam_a) * (t / lam_a) ** (k_a - 1.0) * np.exp(-((t / lam_a) ** k_a))
+        lo, hi = w.min(axis=-1, keepdims=True), w.max(axis=-1, keepdims=True)
+        w = (w - lo) / (hi - lo)
+    elif kind == "cdf":
+        t = np.arange(int(l_max) - 1, dtype=float) + 1.0
+        surv = np.exp(-((t / lam_a) ** k_a))
+        w = np.cumprod(np.concatenate([np.ones(surv.shape[:-1] + (1,)), surv], axis=-1), axis=-1)
+    else:
+        raise ValueError(f"unknown Weibull kind {kind!r}; the set is ['pdf', 'cdf']")
+    if normalize:
+        w = w / w.sum(axis=-1, keepdims=True)
+    return w
+
+
+def adstock_kernel(form: str, l_max: int, *, normalize: bool = True, **params) -> np.ndarray:
+    """Kernel for one of `ADSTOCK_FORMS`. `geometric` takes `alpha`; `delayed` takes `alpha` and
+    `theta`; `weibull_pdf` and `weibull_cdf` take `lam` and `k`. Unknown forms raise."""
+    if form == "geometric":
+        return adstock_weights(params["alpha"], l_max, normalize=normalize)
+    if form == "delayed":
+        return delayed_weights(params["alpha"], params["theta"], l_max, normalize=normalize)
+    if form in ("weibull_pdf", "weibull_cdf"):
+        return weibull_weights(params["lam"], params["k"], l_max, kind=form.split("_")[1],
+                               normalize=normalize)
+    raise ValueError(f"unknown adstock form {form!r}; the set is {list(ADSTOCK_FORMS)}")
+
+
+def kernel_adstock(x, w) -> np.ndarray:
+    """Convolve `x` along axis 0 (time) with kernel taps `w` (last axis = lag), trailing-only.
+
+    `x` is (T, ...) and `w` is (L,) or any shape whose leading axes broadcast against `x`'s
+    trailing axes. The first `L - 1` rows see a truncated history.
+    """
+    xa = np.asarray(x, dtype=float)
+    wa = np.asarray(w, dtype=float)
+    if xa.ndim == 0:
+        raise ValueError("x must have a time axis")
+    T, B = xa.shape[0], xa.shape[1:]
+    L = wa.shape[-1]
+    tail = np.broadcast_shapes(wa.shape[:-1], B)
+    xb = np.broadcast_to(xa.reshape((T,) + (1,) * (len(tail) - len(B)) + B), (T,) + tail)
+    out = np.zeros((T,) + tail, dtype=float)
+    for k in range(L):
+        out[k:] += xb[: T - k] * wa[..., k]
+    return out
+
+
+def delayed_adstock(x, alpha, theta, l_max: int, *, normalize: bool = True) -> np.ndarray:
+    """Convolve `x` along time with the delayed kernel (see `delayed_weights`)."""
+    return kernel_adstock(x, delayed_weights(alpha, theta, l_max, normalize=normalize))
+
+
+def weibull_adstock(x, lam, k, l_max: int, *, kind: str = "pdf", normalize: bool = True) -> np.ndarray:
+    """Convolve `x` along time with the Weibull kernel (see `weibull_weights`)."""
+    return kernel_adstock(x, weibull_weights(lam, k, l_max, kind=kind, normalize=normalize))
 
 
 def hill(x, kappa, slope) -> np.ndarray:
