@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.0
+
+A geo channel's true response curve can be logistic. Nothing changes for existing specs: an
+all-Hill spec (`REALISTIC_GEO_SPEC`, `STRESS_GEO_SPEC`, any spec that does not set the new field)
+generates a byte-identical panel and answer key to 0.3.0, pinned by hash in
+`tests/test_logistic_truth.py`.
+
+Why: every geo panel had a Hill truth, so no test existed where the true curve family differs from
+the one a model assumes.
+
+Added
+- `GeoChannelSpec.saturation`: `"hill"` (default) or `"logistic"`. A logistic channel reads
+  `kappa_mult` as its half-response point, takes its rate from `lam = ln(3) / half point`
+  (`transforms.logistic_lam_from_half_point`, `logistic_deriv`), spreads by market with
+  `kappa_geo_sd` as a Hill `kappa` does, and must have `slope=1.0`.
+- `LOGISTIC_GEO_SPEC` (all channels logistic) and `MIXED_FAMILY_GEO_SPEC` (`search` and `social`
+  logistic): `REALISTIC_GEO_SPEC`'s size, spend and media share, calibrated so each channel's
+  contribution share and degree of saturation sit close to its Hill counterpart's
+  (`docs/geo-realistic.md`).
+- Answer key, logistic channels: `saturation` is `{"form": "logistic", "lam", "half_response_*", ...}`
+  with no `kappa` or `slope`; `truth["form"]` is `"hill"`, `"logistic"` or `"mixed"`; when a logistic
+  channel exists, `params["saturation_lam"]` and `geo["lam"]` (NaN on Hill channels).
+  `params["saturation_slope"]` is NaN on a logistic channel.
+
+Changed
+- The oracle, `channel_contribution_from_truth`, the p90 reading, `mroi_*` and the saturation flag
+  read each channel's own family; no logistic channel is evaluated as a Hill anywhere.
+- The README install line says v0.4.0.
+
 ## 0.3.0
 
 **Breaking: the meaning of `REALISTIC_GEO_SPEC` changed.** It now names the recoverable panel. The

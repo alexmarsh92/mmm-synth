@@ -3,6 +3,8 @@ seed, and over twelve seeds. Run it for the default spec and the stress spec to 
 
     python examples/recoverability_table.py            # REALISTIC_GEO_SPEC (recoverable by design)
     python examples/recoverability_table.py stress     # STRESS_GEO_SPEC (the v0.2.0 panel)
+    python examples/recoverability_table.py logistic   # LOGISTIC_GEO_SPEC (every true curve logistic)
+    python examples/recoverability_table.py mixed      # MIXED_FAMILY_GEO_SPEC (search and social logistic)
 
 numpy and pandas only; takes a few seconds. The oracle is least squares handed the true transforms,
 so a channel it cannot recover is one no model can recover on this panel.
@@ -14,15 +16,17 @@ import sys
 
 import numpy as np
 
-from mmm_synth import (DEFAULT_SEED, MAX_REL_ERROR, REALISTIC_GEO_SPEC, SEEDS, STRESS_GEO_SPEC, generate_geo,
-                       oracle_over_seeds)
+from mmm_synth import (DEFAULT_SEED, LOGISTIC_GEO_SPEC, MAX_REL_ERROR, MIXED_FAMILY_GEO_SPEC, REALISTIC_GEO_SPEC,
+                       SEEDS, STRESS_GEO_SPEC, generate_geo, oracle_over_seeds)
 
 
 def main(which: str = "default") -> None:
-    spec = STRESS_GEO_SPEC if which == "stress" else REALISTIC_GEO_SPEC
+    specs = {"default": REALISTIC_GEO_SPEC, "stress": STRESS_GEO_SPEC, "logistic": LOGISTIC_GEO_SPEC,
+             "mixed": MIXED_FAMILY_GEO_SPEC}
+    spec = specs[which]
     out = oracle_over_seeds(spec, SEEDS)
     shares = [generate_geo(spec, seed=s)[1]["summary"]["media_share_of_kpi"] for s in SEEDS]
-    print(f"{'stress' if which == 'stress' else 'default'} spec, seeds {SEEDS[0]}..{SEEDS[-1]}; "
+    print(f"{which} spec, seeds {SEEDS[0]}..{SEEDS[-1]}; "
           f"default seed {DEFAULT_SEED}; rule: |error| <= {MAX_REL_ERROR:.0%} and SE <= {MAX_REL_ERROR:.0%} of value")
     print(f"{'channel':12s} {'err@seed1':>10s} {'SE@seed1':>9s} {'rec@seed1':>9s} {'median|err|':>12s} "
           f"{'worst|err|':>11s} {'recoverable seeds':>18s}")

@@ -229,9 +229,9 @@ def test_a_non_geo_truth_has_no_oracle_columns():
 # ---- housekeeping ------------------------------------------------------------------------------
 
 
-def test_version_is_0_3_0_everywhere():
+def test_version_is_0_4_0_everywhere():
     root = Path(__file__).resolve().parents[1]
-    assert mmm_synth.__version__ == "0.3.0"
-    assert 'version = "0.3.0"' in (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert mmm_synth.__version__ == "0.4.0"
+    assert 'version = "0.4.0"' in (root / "pyproject.toml").read_text(encoding="utf-8")
     readme = (root / "README.md").read_text(encoding="utf-8")
-    assert "@v0.3.0" in readme and "@v0.1.0" not in readme
+    assert "@v0.4.0" in readme and "@v0.1.0" not in readme and "@v0.3.0" not in readme
