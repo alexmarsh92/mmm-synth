@@ -24,6 +24,9 @@ __all__ = [
     "geometric_adstock",
     "hill",
     "logistic",
+    "logistic_deriv",
+    "logistic_lam_from_half_point",
+    "LOGISTIC_HALF_RESPONSE",
     "saturate",
     "fourier_features",
 ]
@@ -175,6 +178,29 @@ def logistic(x, lam) -> np.ndarray:
     xa = np.asarray(x, dtype=float)
     e = np.exp(-np.asarray(lam, dtype=float) * xa)
     return (1.0 - e) / (1.0 + e)
+
+
+LOGISTIC_HALF_RESPONSE = float(np.log(3.0))
+"""`lam * half_point` for the logistic curve: `logistic(x, lam) == 0.5` exactly at `x = ln(3) / lam`."""
+
+
+def logistic_lam_from_half_point(half_point) -> np.ndarray:
+    """The logistic rate whose curve reaches half its ceiling at `half_point`: `ln(3) / half_point`.
+
+    This is the one place the geo generator's mapping between Hill and logistic lives. A Hill channel
+    is placed by its half-saturation point `kappa`; a logistic channel is placed by the SAME number
+    read as its half-response point, so a market whose half point is 10% above the national one has
+    a logistic rate 10% below the national one, exactly as its Hill `kappa` is 10% above.
+    """
+    return LOGISTIC_HALF_RESPONSE / np.asarray(half_point, dtype=float)
+
+
+def logistic_deriv(x, lam) -> np.ndarray:
+    """d/dx of `logistic(x, lam)`: `2 lam e / (1 + e)**2` with `e = exp(-lam x)`; `lam / 2` at 0."""
+    xa = np.asarray(x, dtype=float)
+    lamf = np.asarray(lam, dtype=float)
+    e = np.exp(-lamf * np.where(xa > 0, xa, 0.0))
+    return 2.0 * lamf * e / (1.0 + e) ** 2
 
 
 def saturate(x, form: str, **params) -> np.ndarray:

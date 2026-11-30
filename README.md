@@ -24,8 +24,8 @@ model's credible intervals actually contain the truth.
 ## Install
 
 ```bash
-pip install "mmm-synth @ git+https://github.com/alexmarsh92/mmm-synth@v0.3.0"
-pip install "mmm-synth[pymc] @ git+https://github.com/alexmarsh92/mmm-synth@v0.3.0"   # + adapter
+pip install "mmm-synth @ git+https://github.com/alexmarsh92/mmm-synth@v0.4.0"
+pip install "mmm-synth[pymc] @ git+https://github.com/alexmarsh92/mmm-synth@v0.4.0"   # + adapter
 ```
 
 Not on PyPI. Python 3.10+, numpy and pandas only for the core.
@@ -127,6 +127,29 @@ shows, without fitting anything Bayesian, that plain least squares given the tru
 still misattributes several channels of the stress panel. `examples/panel_summary.py` puts any long panel's summary
 shape next to another's. Carryover now also comes as delayed and Weibull (PDF and CDF) kernels,
 pinned to pymc-marketing 1.3.0's evaluated graph in `tests/test_adstock_forms_parity.py`.
+
+### Logistic truth (0.4.0)
+
+Every geo channel has a true curve family, `GeoChannelSpec.saturation`: `"hill"` (the default;
+an all-Hill spec is byte-identical to 0.3.0, panel and answer key) or `"logistic"`. Two named specs
+share `REALISTIC_GEO_SPEC`'s size, spend and media share, so a result differs by the SHAPE of the
+truth only: `LOGISTIC_GEO_SPEC` (all six channels logistic) and `MIXED_FAMILY_GEO_SPEC` (`search`,
+the largest contributor, and `social`, a small recoverable one, logistic; the other four Hill).
+The answer key says which: `channel_truth[c]["saturation"]["form"]` is `"logistic"` with its
+rate `lam` and half-response point (no `kappa`, no `slope`), and `truth["form"]` is `"hill"`,
+`"logistic"` or `"mixed"`. The oracle is handed each channel's true family.
+
+```python
+from mmm_synth import LOGISTIC_GEO_SPEC, MIXED_FAMILY_GEO_SPEC, generate_geo
+
+frame, truth = generate_geo(MIXED_FAMILY_GEO_SPEC, seed=1)
+truth["channel_truth"]["search"]["saturation"]   # {"form": "logistic", "lam": ..., "half_response_...": ...}
+truth["channel_truth"]["video"]["saturation"]    # {"form": "hill", "kappa": ..., "slope": ...}
+```
+
+The mapping is one place, `transforms.logistic_lam_from_half_point`: `lam = ln(3) / half_point`, so
+the logistic reaches half of `beta` where a Hill reaches it, and each market's half point is spread
+by `kappa_geo_sd` exactly as a Hill `kappa` is. Calibration and oracle tables: `docs/geo-realistic.md`.
 
 ## Demo: does pymc-marketing recover the truth?
 

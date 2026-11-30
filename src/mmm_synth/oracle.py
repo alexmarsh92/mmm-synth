@@ -1,7 +1,8 @@
 """The oracle: how well CAN a panel's truth be recovered?
 
 Plain weighted least squares, handed everything a model would have to learn except the channel
-sizes: the true carryover kernel, the true saturation curve (national half-saturation and slope),
+sizes: the true carryover kernel, the true saturation curve (each channel's own family, hill or
+logistic, at its national half point and slope or rate),
 the true era factor, the true pre-panel spend, the geo levels, and the true baseline family
 (trend, yearly seasonality and holidays, each scaled by the geo's baseline level, plus the
 controls). It fits the KPI per head, weighted by the true noise, and returns each channel's
@@ -28,7 +29,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-from .transforms import FOURIER_PERIOD, adstock_kernel, fourier_features, hill, kernel_adstock
+from .transforms import FOURIER_PERIOD, adstock_kernel, fourier_features, hill, kernel_adstock, logistic
 
 __all__ = ["MAX_REL_ERROR", "MAX_REL_SE", "SEEDS", "oracle_fit", "oracle_over_seeds",
            "recoverable_on_seed"]
@@ -104,7 +105,14 @@ def oracle_fit(frame: pd.DataFrame, truth: Mapping[str, Any]) -> pd.DataFrame:
         era = np.ones(T)
         if ct["era_date"] is not None:
             era[np.asarray(dates >= pd.Timestamp(ct["era_date"]))] = float(ct["era_beta_mult"])
-        regs[:, :, j] = era[:, None] * hill(ad, float(p["saturation_kappa"][j]), float(p["saturation_slope"][j]))
+        # the channel's TRUE curve family, at its national half point (hill kappa / logistic half response)
+        if ct["saturation"]["form"] == "hill":
+            unit = hill(ad, float(p["saturation_kappa"][j]), float(p["saturation_slope"][j]))
+        elif ct["saturation"]["form"] == "logistic":
+            unit = logistic(ad, float(p["saturation_lam"][j]))
+        else:
+            raise ValueError(f"{name}: unknown saturation form {ct['saturation']['form']!r}")
+        regs[:, :, j] = era[:, None] * unit
 
     # baseline family, per head: level_g x (trend, yearly Fourier, holidays), plus the controls
     nat = [np.arange(T, dtype=float) / T]

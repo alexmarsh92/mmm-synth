@@ -11,7 +11,11 @@ Per geo g, week t, channel c (all spend and KPI scale with the geo's population 
                          noise, coverage, launches and steps; or an even national split)
     x[t, g, c]      = spend[t, g, c] / pop[g]                     (exposure per 1000 people)
     ad[t, g, c]     = kernel_adstock(x[:, g, c], kernel[c])        (geometric / delayed / Weibull)
-    contribution    = pop[g] * beta[g, c] * era[t, c] * hill(ad, kappa[g, c], slope[c])
+    contribution    = pop[g] * beta[g, c] * era[t, c] * unit(ad, kappa[g, c], slope[c])
+
+where `unit` is the channel's saturation curve: `hill` (the default) or `logistic`, whose rate is
+`ln(3) / kappa[g, c]` (`transforms.logistic_lam_from_half_point`), so `kappa` is the half-response
+point under both and a logistic channel has no slope.
     mu[t, g]        = baseline (rate * geo factor * (trend + drift + season + holidays + shock))
                       + sum_c contribution + controls
     y[t, g]         = mu * LogNormal(-cv^2/2, cv)     mean-one multiplicative noise, so y > 0 and
@@ -29,14 +33,16 @@ import numpy as np
 import pandas as pd
 
 from .oracle import MAX_REL_ERROR, MAX_REL_SE, SEEDS, oracle_fit
-from .transforms import (ADSTOCK_FORMS, FOURIER_PERIOD, adstock_kernel, fourier_features, hill,
-                         kernel_adstock)
+from .transforms import (ADSTOCK_FORMS, FOURIER_PERIOD, SATURATION_FORMS, adstock_kernel, fourier_features,
+                         hill, kernel_adstock, logistic, logistic_deriv, logistic_lam_from_half_point)
 
 __all__ = [
     "GeoChannelSpec",
     "GeoPanelSpec",
     "REALISTIC_GEO_SPEC",
     "STRESS_GEO_SPEC",
+    "LOGISTIC_GEO_SPEC",
+    "MIXED_FAMILY_GEO_SPEC",
     "DEFAULT_SEED",
     "GEO_COLUMN",
     "POPULATION_COLUMN",
@@ -69,7 +75,11 @@ class GeoChannelSpec:
     Response: `form` and `adstock` (the kernel parameters, shared nationally), `l_max`,
     `kappa_mult` (half-saturation as a multiple of the channel's mean per-capita adstocked
     exposure over the panel), `slope`, and `beta_share` (the contribution at full saturation per
-    person, as a fraction of the baseline rate per person).
+    person, as a fraction of the baseline rate per person). `saturation` is the true curve family:
+    `hill` (the default) or `logistic`. A logistic channel reads `kappa_mult` as its half-RESPONSE
+    point (the exposure at which it reaches half of `beta_share`; rate `ln(3) / half point`), the
+    per-market spread `kappa_geo_sd` moves that point just as it moves a Hill `kappa`, and `slope`
+    must be 1.0 because the curve has none.
 
     Spend: `spend_share` (normalized across channels), `geo_targeted` (False copies one national
     series identically into every geo), flighting (`on_share`, `flight_persistence`), weekly
@@ -104,8 +114,16 @@ class GeoChannelSpec:
     deliberately_hard: "str | None" = None
     """If set, the reason this channel is planted as the panel's exception: the answer key marks it
     `recoverable: False` whatever the oracle does, and a model is graded on honesty there."""
+    saturation: str = "hill"
+    """The true response-curve family: one of `transforms.SATURATION_FORMS`."""
 
     def __post_init__(self) -> None:
+        if self.saturation not in SATURATION_FORMS:
+            raise ValueError(f"{self.name}: unknown saturation {self.saturation!r}; the set is "
+                             f"{list(SATURATION_FORMS)}")
+        if self.saturation == "logistic" and float(self.slope) != 1.0:
+            raise ValueError(f"{self.name}: a logistic channel has no slope; set slope=1.0 "
+                             f"(got {self.slope!r}) rather than have it ignored")
         if self.deliberately_hard is not None and not str(self.deliberately_hard).strip():
             raise ValueError(f"{self.name}: deliberately_hard must be a reason, not an empty string")
         if self.form not in ADSTOCK_FORMS:
@@ -389,6 +407,42 @@ recovered. `mmm_synth.oracle` measures that: five channels recoverable, one plan
 (display). Through 0.2.x this name pointed at what is now `STRESS_GEO_SPEC`."""
 
 
+def _logistic_twin(spec_channel: GeoChannelSpec, half_point_mult: float, beta: float) -> GeoChannelSpec:
+    """The channel with a logistic true curve in place of its Hill one; spend behavior untouched."""
+    return replace(spec_channel, saturation="logistic", slope=1.0, kappa_mult=half_point_mult, beta_share=beta)
+
+
+# Logistic twins of REALISTIC_GEO_SPEC's channels: (half-response multiple, beta_share). Chosen so each
+# twin's contribution share of the KPI and its unit response at the median and p90 of adstocked
+# exposure sit close to the Hill channel's (the table is in docs/geo-realistic.md and CHANGELOG.md).
+_LOGISTIC_TWIN = {
+    "tv_linear": (1.97, 0.598),
+    "direct_mail": (0.68, 0.235),
+    "search": (0.64, 0.291),
+    "social": (2.58, 0.408),
+    "display": (2.30, 0.035),
+    "video": (3.21, 0.359),
+}
+
+
+def _with_logistic(base: GeoPanelSpec, names) -> GeoPanelSpec:
+    return replace(base, channels=tuple(_logistic_twin(c, *_LOGISTIC_TWIN[c.name]) if c.name in names else c
+                                        for c in base.channels))
+
+
+LOGISTIC_GEO_SPEC = _with_logistic(REALISTIC_GEO_SPEC, set(REALISTIC_GEO_SPEC.channel_names))
+"""`REALISTIC_GEO_SPEC` with every channel's TRUE response curve logistic instead of Hill (0.4.0):
+same size, spend, carryover, flighting, era and media share, so a result differs from the Hill
+panel's by the SHAPE of the truth only. A model that assumes Hill saturation is misspecified on
+every channel here."""
+
+MIXED_FAMILY_GEO_SPEC = _with_logistic(REALISTIC_GEO_SPEC, {"search", "social"})
+"""`REALISTIC_GEO_SPEC` with two channels logistic and four Hill (0.4.0): `search` (the largest
+contributor, a third of media, saturating inside its observed range) and `social` (a small
+recoverable contributor, with a mid-panel era shift and market-level step changes). Can a model
+find the two channels whose truth is not Hill while leaving the other four alone?"""
+
+
 def _ar1(rng: np.random.Generator, n: int, phi: float, sd: float, *, burn: int = 100) -> np.ndarray:
     """Stationary AR(1) of length n with marginal sd `sd`."""
     e = rng.normal(size=n + burn) * np.sqrt(1.0 - phi**2)
@@ -441,9 +495,27 @@ def _holiday_effect(dates: pd.DatetimeIndex, holidays) -> np.ndarray:
     return out
 
 
-def _contribution(ad: np.ndarray, pop, beta_g, kappa_g, slope, era) -> np.ndarray:
+def _unit(form: str, ad, half_g, slope) -> np.ndarray:
+    """Unit response (0 to 1) of the channel's TRUE curve. `half_g` is the half-saturation `kappa`
+    for hill and the half-response point for logistic; `slope` is read by hill only."""
+    if form == "hill":
+        return hill(ad, half_g, slope)
+    if form == "logistic":
+        return logistic(ad, logistic_lam_from_half_point(half_g))
+    raise ValueError(f"unknown saturation form {form!r}; the set is {list(SATURATION_FORMS)}")
+
+
+def _unit_deriv(form: str, x, half_g, slope) -> np.ndarray:
+    if form == "hill":
+        return _hill_deriv(x, half_g, slope)
+    if form == "logistic":
+        return logistic_deriv(x, logistic_lam_from_half_point(half_g))
+    raise ValueError(f"unknown saturation form {form!r}; the set is {list(SATURATION_FORMS)}")
+
+
+def _contribution(ad: np.ndarray, pop, beta_g, half_g, slope, era, form: str = "hill") -> np.ndarray:
     """(T, G) contribution of one channel from per-capita adstocked exposure `ad`."""
-    return pop * beta_g * era[:, None] * hill(ad, kappa_g, slope)
+    return pop * beta_g * era[:, None] * _unit(form, ad, half_g, slope)
 
 
 def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[str, Any]]":
@@ -574,7 +646,11 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
         ad[:, :, j] = kernel_adstock(exposure[:, :, j], w)
     ad_mean = ad[panel].mean(axis=(0, 1))
     kappa_nat = np.array([c.kappa_mult for c in spec.channels]) * ad_mean
-    slope = np.array([c.slope for c in spec.channels], dtype=float)
+    sat = [c.saturation for c in spec.channels]
+    any_logistic = "logistic" in sat
+    # a logistic channel has no slope: the key carries NaN there, never a number that looks real
+    slope = np.array([c.slope if c.saturation == "hill" else np.nan for c in spec.channels], dtype=float)
+    lam_nat = logistic_lam_from_half_point(kappa_nat)  # read only for logistic channels
     rb = stream(30)
     sd_b, sd_k = float(spec.beta_geo_sd), float(spec.kappa_geo_sd)
     beta_nat = np.array([c.beta_share for c in spec.channels]) * float(spec.base_rate)
@@ -586,7 +662,8 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
             era[np.asarray(dates >= pd.Timestamp(c.era_date)), j] = float(c.era_beta_mult)
     contrib = np.zeros((full, G, C))
     for j in range(C):
-        contrib[:, :, j] = _contribution(ad[:, :, j], pop, beta_g[:, j], kappa_g[:, j], slope[j], era[:, j])
+        contrib[:, :, j] = _contribution(ad[:, :, j], pop, beta_g[:, j], kappa_g[:, j], slope[j], era[:, j],
+                                         sat[j])
 
     # --- KPI ---
     base = np.broadcast_to(unit_base, (full, G)).copy()
@@ -629,14 +706,14 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
         contrib_tot = float(contrib[panel, :, j].sum())
         ad_pos = ad[panel, :, j][ad[panel, :, j] > 0]
         p90 = float(np.quantile(ad_pos, 0.9))
-        unit_p90 = float(hill(p90, kappa_nat[j], slope[j]))
+        unit_p90 = float(_unit(sat[j], p90, kappa_nat[j], slope[j]))
         ad_up = kernel_adstock(exposure[:, :, j] * np.where(np.arange(full) >= P, 1.0 + eps, 1.0)[:, None],
                                kernels[j])
-        contrib_up = _contribution(ad_up, pop, beta_g[:, j], kappa_g[:, j], slope[j], era[:, j])
+        contrib_up = _contribution(ad_up, pop, beta_g[:, j], kappa_g[:, j], slope[j], era[:, j], sat[j])
         mroi_panel = float((contrib_up[panel].sum() - contrib_tot) / (eps * spend_tot))
         xbar_g = ad[panel, :, j].mean(axis=0)
         final_era = float(era[-1, j])
-        d_g = beta_g[:, j] * final_era * _hill_deriv(xbar_g, kappa_g[:, j], slope[j])
+        d_g = beta_g[:, j] * final_era * _unit_deriv(sat[j], xbar_g, kappa_g[:, j], slope[j])
         w_g = spend[panel, :, j].sum(axis=0)
         mroi_mean = float(np.sum(d_g * w_g) / w_g.sum())
         others = [abs(corr[j, i]) for i in range(C) if i != j]
@@ -650,19 +727,34 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
             reasons.append("feedback_confounded")
         if c.deliberately_hard is not None:
             reasons.append("data_limit")
+        basis_note = ("the truth saturates on spend PER 1000 PEOPLE (adstocked), not on "
+                      "absolute spend; a model with no population input can only "
+                      "approximate this")
+        if c.saturation == "hill":
+            saturation_key = {"form": "hill", "kappa": float(kappa_nat[j]), "slope": float(slope[j]),
+                              "kappa_mult": float(c.kappa_mult),
+                              "basis": "per_head",
+                              "basis_note": basis_note,
+                              "kappa_per_1000_people": float(kappa_nat[j]),
+                              "kappa_per_geo_week_at_mean_population": float(kappa_nat[j] * pop.mean()),
+                              "kappa_national_weekly_spend": float(kappa_nat[j] * pop.sum())}
+        else:  # logistic: no kappa and no slope keys, so nothing can read a Hill number off it
+            saturation_key = {"form": "logistic", "lam": float(lam_nat[j]),
+                              "lam_per_1000_people": float(lam_nat[j]),
+                              "half_response_mult": float(c.kappa_mult),
+                              "half_response_per_1000_people": float(kappa_nat[j]),
+                              "half_response_per_geo_week_at_mean_population": float(kappa_nat[j] * pop.mean()),
+                              "half_response_national_weekly_spend": float(kappa_nat[j] * pop.sum()),
+                              "mapping": ("lam = ln(3) / half_response: the curve (1 - e^(-lam x)) / "
+                                          "(1 + e^(-lam x)) reaches half of beta at x = half_response; "
+                                          "markets' half points spread as a Hill kappa's do"),
+                              "basis": "per_head",
+                              "basis_note": basis_note}
         channel_truth[c.name] = {
             "form": c.form,
             "adstock": {k: float(v) for k, v in c.adstock.items()},
             "l_max": int(c.l_max),
-            "saturation": {"form": "hill", "kappa": float(kappa_nat[j]), "slope": float(slope[j]),
-                           "kappa_mult": float(c.kappa_mult),
-                           "basis": "per_head",
-                           "basis_note": ("the truth saturates on spend PER 1000 PEOPLE (adstocked), not on "
-                                          "absolute spend; a model with no population input can only "
-                                          "approximate this"),
-                           "kappa_per_1000_people": float(kappa_nat[j]),
-                           "kappa_per_geo_week_at_mean_population": float(kappa_nat[j] * pop.mean()),
-                           "kappa_national_weekly_spend": float(kappa_nat[j] * pop.sum())},
+            "saturation": saturation_key,
             "beta": float(beta_nat[j]),
             "geo_targeted": bool(c.geo_targeted),
             "spend_total": spend_tot,
@@ -690,7 +782,7 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
     media_p = contrib[panel].sum(axis=(1, 2))
     truth: dict[str, Any] = {
         "kind": "geo",
-        "form": "hill",
+        "form": "hill" if not any_logistic else ("logistic" if all(s == "logistic" for s in sat) else "mixed"),
         "seed": seed,
         "weeks": T,
         "geos": geo_names,
@@ -762,6 +854,11 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
         },
     }
 
+    if any_logistic:  # an all-hill truth keeps its v0.3.0 keys exactly; these exist only where a channel needs them
+        is_log = np.array([s == "logistic" for s in sat])
+        truth["params"]["saturation_lam"] = np.where(is_log, lam_nat, np.nan)
+        truth["geo"]["lam"] = np.where(is_log[None, :], logistic_lam_from_half_point(kappa_g), np.nan)
+
     # --- recoverability: the oracle, run on this very panel, and the rule that reads it ---
     orc = oracle_fit(frame, truth).set_index("channel")
     for c in spec.channels:
@@ -812,7 +909,8 @@ def channel_contribution_from_truth(frame: pd.DataFrame, truth: Mapping[str, Any
         if ct["era_date"] is not None:
             era[np.asarray(dates >= pd.Timestamp(ct["era_date"]))] = float(ct["era_beta_mult"])
         full = _contribution(ad, pop, np.asarray(truth["geo"]["beta"])[:, j],
-                             np.asarray(truth["geo"]["kappa"])[:, j], float(p["saturation_slope"][j]), era)
+                             np.asarray(truth["geo"]["kappa"])[:, j], float(p["saturation_slope"][j]), era,
+                             ct["saturation"]["form"])
         out[:, :, j] = full[P:]
     return out
 

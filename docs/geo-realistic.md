@@ -254,3 +254,70 @@ search, video; social is 11 of 12); total media within 5% on seed 1 (0.3%) and i
 seeds (1.1%), but NOT on every seed: the worst of the twelve is 5.7%; media a realistic share of
 the KPI (34 to 35%); exactly one planted exception. The same oracle on seeds 13 to 24 (not
 asserted): tv, mail, search and social recoverable on 12 of 12, video 11 of 12.
+
+## A true curve that is not Hill (0.4.0)
+
+Through 0.3.0 every geo channel's true response was a Hill curve, so no test existed where the true
+family differs from the one a model assumes. `GeoChannelSpec.saturation` (`"hill"` by default, or
+`"logistic"`) plants the family per channel. An all-Hill spec is byte-identical to 0.3.0
+(`tests/test_logistic_truth.py` pins the frame and the whole answer key by hash).
+
+**The mapping, in one place** (`transforms.logistic_lam_from_half_point`). The logistic is the one
+the national generator already uses, `(1 - e^(-lam x)) / (1 + e^(-lam x))`, 0 at 0 and 1 at the
+ceiling. It reaches half of its ceiling at `x = ln(3) / lam`. A Hill channel is placed by its
+half-saturation point `kappa`; a logistic channel is placed by the same number read as its
+half-RESPONSE point, so `lam = ln(3) / kappa`. Markets differ the same way under both: the market
+half point is the national one times `exp(kappa_geo_sd z - kappa_geo_sd^2 / 2)`, so a market whose
+half point is 10% above the national one has a rate 10% below it, as its Hill `kappa` is 10%
+above. A logistic channel has no slope (the spec refuses `slope != 1.0` rather than ignore it).
+Derivatives, `unit_response_at_p90`, `mroi_*`, the saturation flag, the oracle and
+`channel_contribution_from_truth` all read the channel's own family.
+
+**The key.** A logistic channel's `saturation` is `{"form": "logistic", "lam", "half_response_mult",
+"half_response_per_1000_people", ..._per_geo_week_at_mean_population, ..._national_weekly_spend,
+"mapping", "basis", "basis_note"}`: no `kappa`, no `slope`, so nothing can read a Hill number off it.
+`truth["form"]` is `"hill"`, `"logistic"` or `"mixed"`. Only when a logistic channel exists does the
+truth gain `params["saturation_lam"]` and `geo["lam"]` (NaN on Hill channels); `saturation_slope` is
+NaN on logistic channels.
+
+**Two named specs**, both `REALISTIC_GEO_SPEC` with different curves (spend, carryover, flighting,
+era, geo spread, noise and the spend columns of the frame are unchanged):
+
+- `LOGISTIC_GEO_SPEC`: all six channels logistic.
+- `MIXED_FAMILY_GEO_SPEC`: `search` (the largest contributor, 11.5% of the KPI, a third of media,
+  saturating inside its range) and `social` (4.4%, among the smaller recoverable contributors, with
+  an era shift and market-level steps) logistic; `tv_linear`, `direct_mail`, `display` and `video`
+  Hill. `display` stays Hill because it is the planted exception, where a family change could not
+  be told from noise.
+
+**Calibration** (mean of seeds 1 to 3). Each logistic channel's half-response multiple is chosen so
+its unit response at the median and p90 of adstocked exposure sits close to the Hill channel's (a
+logistic cannot match a Hill's S shape at both points, so the fit is least squares over the two),
+and its `beta_share` is then scaled so its total contribution equals the Hill channel's:
+
+| channel | share of KPI, Hill / logistic | ceiling reached at median exposure, Hill / logistic | at p90 exposure, Hill / logistic |
+|---|---|---|---|
+| tv_linear | 7.10% / 7.11% | 27.3% / 20.6% | 53.2% / 56.0% |
+| direct_mail | 7.03% / 7.02% | 61.9% / 59.5% | 88.4% / 96.8% |
+| search | 11.49% / 11.50% | 67.4% / 63.6% | 83.4% / 90.3% |
+| social | 4.43% / 4.44% | 23.3% / 19.1% | 43.0% / 44.8% |
+| display | 0.55% / 0.54% | 23.2% / 21.7% | 42.1% / 42.8% |
+| video | 3.83% / 3.83% | 19.1% / 16.0% | 37.3% / 38.6% |
+
+Media is 34.8% (Hill), 34.9% (logistic) and 34.9% (mixed) of the KPI on seed 1. The gaps in the
+ceiling columns are the shape difference the specs exist to carry: the logistic climbs faster at
+low exposure than a Hill with slope above 1, and flattens harder at high exposure.
+
+**Oracle on the logistic specs** (the oracle is handed each channel's true family; seeds 1 to 12):
+
+| channel | median abs error, Hill / logistic / mixed | worst abs error, Hill / logistic / mixed | recoverable seeds, Hill / logistic / mixed |
+|---|---|---|---|
+| tv_linear | 3.4% / 2.7% / 3.5% | 13.7% / 11.0% / 13.7% | 12 / 12 / 12 |
+| direct_mail | 5.7% / 6.0% / 5.7% | 12.3% / 11.3% / 12.1% | 12 / 12 / 12 |
+| search | 5.0% / 3.2% / 3.5% | 11.7% / 10.4% / 10.4% | 12 / 12 / 12 |
+| social | 6.1% / 5.0% / 5.7% | 16.8% / 14.3% / 14.3% | 11 / 12 / 12 |
+| display (planted exception) | 59.8% / 59.9% / 61.3% | 175.9% / 165.0% / 174.6% | 0 / 0 / 0 |
+| video | 6.6% / 5.1% / 6.9% | 13.5% / 12.9% / 13.5% | 12 / 12 / 12 |
+| total media | 1.1% / 1.1% / 1.3% | 5.7% / 5.0% / 5.2% | |
+
+`python examples/recoverability_table.py [stress|logistic|mixed]` reprints the per-spec tables.
