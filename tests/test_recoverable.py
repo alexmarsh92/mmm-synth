@@ -37,7 +37,6 @@ def sweep():
     return oracle_over_seeds(SPEC, SEEDS)
 
 
-# ---- the oracle ---------------------------------------------------------------------------------
 
 
 def test_oracle_recovers_a_trivially_easy_panel_within_2_percent():
@@ -67,7 +66,6 @@ def test_oracle_refuses_a_truth_it_cannot_read():
         oracle_fit(frame, bad)
 
 
-# ---- the targets of the default spec ------------------------------------------------------------
 
 
 def test_default_seed_has_at_least_five_of_six_channels_recoverable(default_panel):
@@ -127,7 +125,7 @@ def test_default_spec_keeps_the_realism_that_matters():
     assert all(c.form == "geometric" for n, c in ch.items() if n != "direct_mail")
     assert any(c.step_geo_share > 0 for c in SPEC.channels) and any(c.era_date for c in SPEC.channels)
     assert any(c.feedback > 0 for c in SPEC.channels)
-    assert min(c.on_share for c in SPEC.channels) < 0.5 < max(c.on_share for c in SPEC.channels)  # flighted
+    assert min(c.on_share for c in SPEC.channels) < 0.5 < max(c.on_share for c in SPEC.channels)
 
 
 def test_saturating_and_non_saturating_channels_both_exist(default_panel):
@@ -148,7 +146,6 @@ def test_key_states_saturation_basis_and_half_saturation_in_both_units(default_p
     assert "trend" in truth["baseline_family"]["note"] and truth["baseline_family"]["trend"] is True
 
 
-# ---- the old panel is still reachable, bit for bit ----------------------------------------------
 
 # sha256 over every frame column and the KPI components, taken from v0.2.0's REALISTIC_GEO_SPEC output
 V020_DIGEST = {
@@ -187,7 +184,6 @@ def test_the_stress_panel_is_the_hard_one():
     assert rec.sum() <= 2  # the oracle cannot recover most of v0.2.0's channels
 
 
-# ---- grading reports the model beside the oracle ------------------------------------------------
 
 TOL = Tolerances(param_rel_error={}, contribution_rel_error=0.2, share_abs_error=0.05, min_weekly_coverage=None)
 
@@ -196,8 +192,8 @@ def test_grade_reports_model_error_beside_the_oracle_and_names_the_side(default_
     frame, truth = default_panel
     true = truth["components"]["channel"]
     est = true.copy()
-    est[:, :, NAMES.index("search")] *= 0.5  # a model fault where the oracle succeeds
-    est[:, :, NAMES.index(HARD[0])] *= 3.0  # a miss where nobody can recover
+    est[:, :, NAMES.index("search")] *= 0.5
+    est[:, :, NAMES.index(HARD[0])] *= 3.0
     c = contribution_recovery(frame, truth, est).set_index("channel")
     assert {"oracle_rel_error", "oracle_se_rel", "recoverable", "reading"} <= set(c.columns)
     assert c.loc["search", "total_rel_error"] == pytest.approx(-0.5)
@@ -212,7 +208,7 @@ def test_a_channel_nobody_can_recover_is_not_graded_on_its_point(default_panel):
     est[:, :, NAMES.index(HARD[0])] *= 3.0
     report = grade(None, contribution_recovery(frame, truth, est), TOL)
     assert report.passed, report.table().query("not passed")
-    assert not any(ch == HARD[0] for ch in report.table()["channel"])  # no point check for it
+    assert not any(ch == HARD[0] for ch in report.table()["channel"])
     est2 = truth["components"]["channel"].copy()
     est2[:, :, NAMES.index("search")] *= 0.5
     assert not grade(None, contribution_recovery(frame, truth, est2), TOL).passed
@@ -226,7 +222,6 @@ def test_a_non_geo_truth_has_no_oracle_columns():
     assert "oracle_rel_error" not in c.columns
 
 
-# ---- housekeeping ------------------------------------------------------------------------------
 
 
 def test_version_is_0_4_0_everywhere():
