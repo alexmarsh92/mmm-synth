@@ -1,4 +1,3 @@
-"""The geo generator plants what the design says it plants, and every plant is measurable in the frame."""
 
 from __future__ import annotations
 
@@ -27,7 +26,6 @@ def national(frame, name):
     return frame.groupby("t")[name].sum().to_numpy()
 
 
-# ---- reproducibility ----------------------------------------------------------------------------
 
 
 def test_same_seed_is_bit_for_bit_identical_and_other_seed_differs(panel):
@@ -39,7 +37,6 @@ def test_same_seed_is_bit_for_bit_identical_and_other_seed_differs(panel):
     assert not np.array_equal(f1["y"].to_numpy(), f3["y"].to_numpy())
 
 
-# ---- shape and hierarchy ------------------------------------------------------------------------
 
 
 def test_shape_and_population_spread_match_the_spec(panel):
@@ -48,7 +45,7 @@ def test_shape_and_population_spread_match_the_spec(panel):
     pop = frame.groupby("geo")["population"].first()
     assert pop.max() / pop.min() == pytest.approx(7.0, rel=1e-12)
     assert pop.mean() == pytest.approx(SPEC.population_mean, rel=1e-12)
-    assert list(frame.sort_values(["t", "geo"]).index) == list(frame.index)  # t-major, geo-minor
+    assert list(frame.sort_values(["t", "geo"]).index) == list(frame.index)
     assert truth["components"]["channel"].shape == (156, 40, len(NAMES))
 
 
@@ -64,12 +61,11 @@ def test_geo_effects_are_related_not_identical(panel):
     beta_nat = truth["params"]["saturation_beta"]
     ratio = np.log(truth["geo"]["beta"] / beta_nat)
     assert ratio.std() == pytest.approx(SPEC.beta_geo_sd, abs=0.06)  # pooled over 40 x 6 draws
-    assert (np.abs(ratio).max(axis=0) > 0.1).all()  # every channel varies by geo
-    assert np.exp(ratio).mean() == pytest.approx(1.0, abs=0.06)  # the national value is the centre
+    assert (np.abs(ratio).max(axis=0) > 0.1).all()
+    assert np.exp(ratio).mean() == pytest.approx(1.0, abs=0.06)
     assert truth["geo_spread"]["carryover"] == "shared nationally"
 
 
-# ---- realistic spend ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("name", ["tv_linear", "search", "social", "display"])
@@ -161,7 +157,6 @@ def test_geo_launches_and_steps_are_in_the_frame(panel):
     assert (truth["step_mult"][stepped, j] != 1.0).all()
 
 
-# ---- hard response features ---------------------------------------------------------------------
 
 
 def test_forms_planted_per_channel(panel):
@@ -206,7 +201,6 @@ def test_weibull_cdf_and_delayed_forms_run_end_to_end():
     np.testing.assert_allclose(got, truth["components"]["channel"], rtol=1e-9, atol=1e-9)
 
 
-# ---- baseline ------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -229,7 +223,6 @@ def test_seasonality_holidays_trend_are_in_the_components(panel):
     assert c["trend"].sum(axis=1)[-1] > c["trend"].sum(axis=1)[0]
 
 
-# ---- answer key ----------------------------------------------------------------------------------
 
 CHANNEL_KEYS = {"form", "adstock", "l_max", "saturation", "beta", "geo_targeted", "spend_total",
                 "contribution_total", "roi_panel", "mroi_panel", "mroi_at_mean_spend",
@@ -294,7 +287,7 @@ def test_write_and_read_round_trip(tmp_path, panel):
     back = read_truth(tp)
     assert back["kind"] == "geo" and back["channels"] == tuple(NAMES)
     np.testing.assert_array_equal(back["components"]["channel"], truth["components"]["channel"])
-    np.testing.assert_array_equal(back["params"]["adstock_alpha"], truth["params"]["adstock_alpha"])  # NaN kept
+    np.testing.assert_array_equal(back["params"]["adstock_alpha"], truth["params"]["adstock_alpha"])
     np.testing.assert_array_equal(back["geo"]["beta"], truth["geo"]["beta"])
     f2 = read_frame(fp, back)
     np.testing.assert_allclose(f2["y"], frame["y"], rtol=1e-12)
@@ -302,7 +295,6 @@ def test_write_and_read_round_trip(tmp_path, panel):
                                rtol=1e-8, atol=1e-8)
 
 
-# ---- refusals ------------------------------------------------------------------------------------
 
 
 def test_spec_refuses_what_would_hide_a_choice():
@@ -313,7 +305,7 @@ def test_spec_refuses_what_would_hide_a_choice():
     with pytest.raises(ValueError, match="unknown adstock form"):
         SPEC.replace_channel("search", form="exponential")
     with pytest.raises(ValueError, match="takes exactly"):
-        SPEC.replace_channel("search", form="delayed")  # alpha only, no theta
+        SPEC.replace_channel("search", form="delayed")
     with pytest.raises(ValueError, match="unique"):
         replace(SPEC, channels=(SPEC.channels[0], SPEC.channels[0]))
     with pytest.raises(KeyError):

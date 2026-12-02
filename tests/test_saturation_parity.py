@@ -1,4 +1,3 @@
-"""`hill` and `logistic` agree with pymc-marketing's own evaluated graph."""
 
 from __future__ import annotations
 

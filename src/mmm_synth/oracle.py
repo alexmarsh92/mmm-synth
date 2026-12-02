@@ -114,7 +114,6 @@ def oracle_fit(frame: pd.DataFrame, truth: Mapping[str, Any]) -> pd.DataFrame:
             raise ValueError(f"{name}: unknown saturation form {ct['saturation']['form']!r}")
         regs[:, :, j] = era[:, None] * unit
 
-    # baseline family, per head: level_g x (trend, yearly Fourier, holidays), plus the controls
     nat = [np.arange(T, dtype=float) / T]
     if int(fam["yearly"]):
         nat += list(fourier_features(np.asarray(dates.day_of_year, dtype=float), int(fam["yearly"])).T)
@@ -136,7 +135,7 @@ def oracle_fit(frame: pd.DataFrame, truth: Mapping[str, Any]) -> pd.DataFrame:
     gweek = np.repeat(np.arange(T), G)
     ggeo = np.tile(np.arange(G), T)
     beta, se = _wls(y, X, w, (gweek, ggeo))
-    mass = (regs * pop[None, :, None]).sum(axis=(0, 1))  # contribution = coefficient x mass
+    mass = (regs * pop[None, :, None]).sum(axis=(0, 1))
     true = np.asarray(truth["components"]["channel"], dtype=float).sum(axis=(0, 1))
     est = beta[: len(ch)] * mass
     se_c = se[: len(ch)] * mass

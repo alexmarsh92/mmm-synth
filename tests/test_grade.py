@@ -1,4 +1,3 @@
-"""Grading helpers: exact estimates pass, biased ones fail, coverage counts what it says."""
 
 from __future__ import annotations
 

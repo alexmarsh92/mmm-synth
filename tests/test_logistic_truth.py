@@ -41,7 +41,6 @@ def _frame_and_key_digest(spec, seed) -> str:
     return h.hexdigest()
 
 
-# ---- the default family changes nothing --------------------------------------------------------
 
 
 @pytest.mark.parametrize("which,seed", sorted(V030_DIGEST))
@@ -61,7 +60,6 @@ def test_an_all_hill_key_has_no_logistic_keys():
     assert truth["form"] == "hill" and "saturation_lam" not in truth["params"] and "lam" not in truth["geo"]
 
 
-# ---- a logistic channel is what it says ---------------------------------------------------------
 
 
 def _tiny_spec(saturation="logistic"):
@@ -83,13 +81,12 @@ def test_a_logistic_contribution_equals_a_hand_computation_on_a_tiny_panel():
     for t in range(T):
         for g in range(G):
             now, before = spend[P + t, g] / pop[g], spend[P + t - 1, g] / pop[g]
-            ad = (now + alpha * before) / (1.0 + alpha)  # normalized two-tap geometric kernel
-            lam = math.log(3.0) / truth["geo"]["kappa"][g, 0]  # half-response point -> rate
+            ad = (now + alpha * before) / (1.0 + alpha)
+            lam = math.log(3.0) / truth["geo"]["kappa"][g, 0]
             unit = (1.0 - math.exp(-lam * ad)) / (1.0 + math.exp(-lam * ad))
             want[t, g] = pop[g] * truth["geo"]["beta"][g, 0] * unit
     np.testing.assert_allclose(truth["components"]["channel"][:, :, 0], want, rtol=1e-12)
     np.testing.assert_allclose(channel_contribution_from_truth(frame, truth)[:, :, 0], want, rtol=1e-12)
-    # and a Hill channel on the same tiny panel is NOT the same number
     _, hill_truth = generate_geo(_tiny_spec("hill"), seed=7)
     assert not np.allclose(hill_truth["components"]["channel"][:, :, 0], want, rtol=1e-3)
 
@@ -172,7 +169,6 @@ def test_a_spec_that_cannot_say_what_a_logistic_channel_means_is_refused():
     assert isinstance(replace(ch, saturation="logistic", slope=1.0), GeoChannelSpec)
 
 
-# ---- the named specs differ in shape, not in size ----------------------------------------------
 
 
 @pytest.mark.parametrize("spec", [LOGISTIC_GEO_SPEC, MIXED_FAMILY_GEO_SPEC], ids=["logistic", "mixed"])
@@ -188,7 +184,6 @@ def test_a_logistic_spec_spends_exactly_as_realistic_does_and_contributes_about_
                 t_h["channel_truth"][n]["contribution_total"], rel=0.06), (n, seed)
 
 
-# ---- the oracle is handed each channel's true family -------------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -205,15 +200,14 @@ def test_the_oracle_recovers_logistic_panels_about_as_well_as_the_hill_panel(swe
         med = out.assign(a=out["oracle_rel_error"].abs()).groupby("channel")["a"].median()
         med_h = real.assign(a=real["oracle_rel_error"].abs()).groupby("channel")["a"].median()
         for n in REALISTIC_GEO_SPEC.channel_names:
-            if n == "display":  # the planted exception
+            if n == "display":
                 continue
             assert med[n] <= MAX_REL_ERROR, (name, n, med[n])
-            assert med[n] <= med_h[n] + 0.05, (name, n, med[n], med_h[n])  # not materially worse than Hill
+            assert med[n] <= med_h[n] + 0.05, (name, n, med[n], med_h[n])
         assert med["total"] <= 0.06, (name, med["total"])
 
 
 def test_the_oracle_uses_the_true_family_so_the_wrong_one_would_be_worse():
-    """Hand the oracle the Hill form for a logistic channel and the fit gets worse: the family it is given matters."""
     from mmm_synth import oracle_fit
 
     frame, truth = generate_geo(LOGISTIC_GEO_SPEC, seed=1)

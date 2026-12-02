@@ -1,4 +1,3 @@
-"""`geometric_adstock` agrees with pymc-marketing's own evaluated graph."""
 
 from __future__ import annotations
 

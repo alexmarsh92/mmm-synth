@@ -247,7 +247,7 @@ class GeoPanelSpec:
             if float(getattr(self, fld)) < 0:
                 raise ValueError(f"{fld} must be >= 0")
         for m, d, _ in self.holidays:
-            pd.Timestamp(year=2000, month=int(m), day=int(d))  # raises on an impossible date
+            pd.Timestamp(year=2000, month=int(m), day=int(d))
         if pd.Timestamp(self.start) is pd.NaT:
             raise ValueError(f"start must be a date, got {self.start!r}")
         if not 0.0 < float(self.saturation_threshold) < 1.0:
@@ -444,7 +444,6 @@ find the two channels whose truth is not Hill while leaving the other four alone
 
 
 def _ar1(rng: np.random.Generator, n: int, phi: float, sd: float, *, burn: int = 100) -> np.ndarray:
-    """Stationary AR(1) of length n with marginal sd `sd`."""
     e = rng.normal(size=n + burn) * np.sqrt(1.0 - phi**2)
     out = np.empty(n + burn)
     out[0] = e[0]
@@ -455,7 +454,6 @@ def _ar1(rng: np.random.Generator, n: int, phi: float, sd: float, *, burn: int =
 
 def _correlated_ar1(rng: np.random.Generator, n: int, phi: np.ndarray, chol: np.ndarray,
                     *, burn: int = 100) -> np.ndarray:
-    """(n, C) unit-variance AR(1) series, one persistence per column, innovations correlated by chol."""
     C = len(phi)
     e = rng.normal(size=(n + burn, C)) @ chol.T
     out = np.empty((n + burn, C))
@@ -480,7 +478,6 @@ def _hill_deriv(x, kappa, slope) -> np.ndarray:
 
 
 def _within_geo_noise_share(y: np.ndarray, noise: np.ndarray) -> float:
-    """Noise variance over total variance after removing each geo's mean, pooled over geos."""
     dev = y - y.mean(axis=0)
     return float((noise**2).sum() / (dev**2).sum())
 
@@ -514,7 +511,6 @@ def _unit_deriv(form: str, x, half_g, slope) -> np.ndarray:
 
 
 def _contribution(ad: np.ndarray, pop, beta_g, half_g, slope, era, form: str = "hill") -> np.ndarray:
-    """(T, G) contribution of one channel from per-capita adstocked exposure `ad`."""
     return pop * beta_g * era[:, None] * _unit(form, ad, half_g, slope)
 
 
@@ -522,7 +518,7 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
     """Return `(frame, truth)` for one seeded draw of `spec`. Same spec and seed, same bytes."""
     T, G, C, K = int(spec.weeks), int(spec.geos), len(spec.channels), len(spec.controls)
     lag = int(spec.feedback_lag)
-    P = max(c.l_max for c in spec.channels) + lag  # weeks of real history before the panel
+    P = max(c.l_max for c in spec.channels) + lag
     full = T + P
     seed = int(seed)
 
@@ -533,12 +529,10 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
     panel = slice(P, full)
     tt = np.arange(full) - P
 
-    # --- geography ---
     pop = _population(stream(0), G, float(spec.population_mean), float(spec.population_spread),
                       float(spec.population_skew))
     geo_names = tuple(f"geo_{i:02d}" for i in range(G))
 
-    # --- baseline (national drivers, then per-geo) ---
     r = stream(1)
     trend = float(spec.trend_share) * tt / T
     drift = _ar1(r, full, 0.98, float(spec.drift_sd))
@@ -562,7 +556,6 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
     geo_base = geo_base / geo_base.mean()
     unit_base = pop * float(spec.base_rate) * geo_base  # KPI per week at baseline 1.0, (G,)
 
-    # --- controls ---
     r = stream(3)
     if K:
         mix = float(spec.control_geo_mix)
@@ -574,7 +567,6 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
     else:
         ctrl, gamma_ctrl, ctrl_contrib = np.zeros((full, G, 0)), np.zeros(0), np.zeros((full, G, 0))
 
-    # --- national spend: flights, intensity, bursts, correlated by one stated matrix ---
     R = np.asarray(spec.spend_corr, dtype=float)
     chol = np.linalg.cholesky(R)
     phi = np.array([c.flight_persistence for c in spec.channels])
@@ -600,7 +592,6 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
         nat_spend[:, j] = np.where(on | active, intensity * mult * fb, 0.0)
         on_mask[:, j], burst_mask[:, j] = on, active
 
-    # --- geo allocation: weights, coverage, launches, steps ---
     shares = np.array([c.spend_share for c in spec.channels], dtype=float)
     shares = shares / shares.sum()
     spend = np.zeros((full, G, C))
@@ -637,7 +628,6 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
             raise ValueError(f"channel {c.name!r} has no spend in the panel; widen its on_share or bursts")
         spend[:, :, j] = raw_spend * (shares[j] * float(spec.weekly_spend_total) * T / total)
 
-    # --- response ---
     exposure = spend / pop[None, :, None]
     kernels, ad = [], np.zeros((full, G, C))
     for j, c in enumerate(spec.channels):
@@ -650,7 +640,7 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
     any_logistic = "logistic" in sat
     # a logistic channel has no slope: the key carries NaN there, never a number that looks real
     slope = np.array([c.slope if c.saturation == "hill" else np.nan for c in spec.channels], dtype=float)
-    lam_nat = logistic_lam_from_half_point(kappa_nat)  # read only for logistic channels
+    lam_nat = logistic_lam_from_half_point(kappa_nat)
     rb = stream(30)
     sd_b, sd_k = float(spec.beta_geo_sd), float(spec.kappa_geo_sd)
     beta_nat = np.array([c.beta_share for c in spec.channels]) * float(spec.base_rate)
@@ -665,7 +655,6 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
         contrib[:, :, j] = _contribution(ad[:, :, j], pop, beta_g[:, j], kappa_g[:, j], slope[j], era[:, j],
                                          sat[j])
 
-    # --- KPI ---
     base = np.broadcast_to(unit_base, (full, G)).copy()
     parts = {
         "base": base,
@@ -682,7 +671,6 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
     noise = mu * (np.exp(cv * z - cv**2 / 2.0) - 1.0)
     y = mu + noise
 
-    # --- frame, t-major then geo ---
     ch_names, ct_names = spec.channel_names, tuple(spec.controls)
     frame = pd.DataFrame({
         "week": np.repeat(dates[panel].to_numpy(), G),
@@ -696,7 +684,6 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
         frame[name] = ctrl[panel, :, k].reshape(-1)
     frame["y"] = y[panel].reshape(-1)
 
-    # --- answer key ---
     nat_p = spend[panel].sum(axis=1)  # (T, C) national weekly spend
     corr = np.corrcoef(nat_p.T) if C > 1 else np.ones((1, 1))
     eps = 1e-4
@@ -859,7 +846,6 @@ def generate_geo(spec: GeoPanelSpec, *, seed: int) -> "tuple[pd.DataFrame, dict[
         truth["params"]["saturation_lam"] = np.where(is_log, lam_nat, np.nan)
         truth["geo"]["lam"] = np.where(is_log[None, :], logistic_lam_from_half_point(kappa_g), np.nan)
 
-    # --- recoverability: the oracle, run on this very panel, and the rule that reads it ---
     orc = oracle_fit(frame, truth).set_index("channel")
     for c in spec.channels:
         row, key = orc.loc[c.name], channel_truth[c.name]

@@ -69,7 +69,6 @@ def _rel(est, true) -> np.ndarray:
 
 
 def _split(values, point_ndim: int) -> "tuple[np.ndarray, np.ndarray | None]":
-    """Return (point estimate, draws or None) for an estimate of the given point rank."""
     a = np.asarray(values, dtype=float)
     if a.ndim == point_ndim:
         return a, None
@@ -363,8 +362,6 @@ def grade(params: "pd.DataFrame | None", contributions: "pd.DataFrame | None",
     if contributions is not None:
         for row in contributions.itertuples(index=False):
             if hasattr(row, "recoverable") and not bool(row.recoverable):
-                # a channel the oracle cannot recover is graded on honesty: does the model's range
-                # contain the truth? A point estimate has no range, so no check applies.
                 if row.total_covered is not None:
                     checks.append(Check("range covers truth (channel not recoverable)", row.channel,
                                         float(row.total_covered), 1.0, bool(row.total_covered)))

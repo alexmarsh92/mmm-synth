@@ -1,4 +1,3 @@
-"""The truth describes the frame: recomposing `y` from the recorded parameters reproduces it."""
 
 from __future__ import annotations
 

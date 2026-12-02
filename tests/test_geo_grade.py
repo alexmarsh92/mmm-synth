@@ -1,4 +1,3 @@
-"""Geo grading: a perfect estimate scores perfect, a shuffled one fails, and every new truth field is graded."""
 
 from __future__ import annotations
 
@@ -44,7 +43,7 @@ def test_perfect_estimate_scores_perfect_at_geo_and_national_resolution(panel):
     assert np.allclose(c["true_roi"], c["est_roi"])
     g = geo_contribution_recovery(truth, geo_c)
     assert np.allclose(g["geo_median_abs_rel_error"], 0.0) and np.allclose(g["geo_total_corr"], 1.0)
-    nat = contribution_recovery(frame, truth, geo_c.sum(axis=1))  # a national estimate grades the same
+    nat = contribution_recovery(frame, truth, geo_c.sum(axis=1))
     pd.testing.assert_frame_equal(c, nat)
 
 
@@ -61,13 +60,13 @@ def test_shuffled_estimates_fail(panel):
     frame, truth = panel
     geo_c = truth["components"]["channel"]
     sat, caution = perfect_flags(truth)
-    by_channel = geo_c[:, :, [1, 2, 3, 4, 5, 0]]  # contributions credited to the wrong channels
+    by_channel = geo_c[:, :, [1, 2, 3, 4, 5, 0]]
     assert not full_report(frame, truth, by_channel, dict(truth["params"]), sat, caution).passed
     rng = np.random.default_rng(1)
-    by_geo = geo_c[:, rng.permutation(geo_c.shape[1]), :]  # right national total, wrong geos
+    by_geo = geo_c[:, rng.permutation(geo_c.shape[1]), :]
     r = full_report(frame, truth, by_geo, dict(truth["params"]), sat, caution)
     failed = set(r.table().query("not passed")["name"])
-    assert failed == {"geo total corr"}, failed  # the national roll-up is still right
+    assert failed == {"geo total corr"}, failed
     shuffled_params = {k: np.roll(v, 1) for k, v in truth["params"].items()}
     assert not full_report(frame, truth, geo_c, shuffled_params, sat, caution).passed
 
@@ -77,7 +76,6 @@ def test_flags_are_graded_both_ways(panel):
     sat, caution = perfect_flags(truth)
     f = flag_recovery(truth, saturates=sat, caution=caution)
     assert f["match"].all() and set(f["flag"]) == {"saturates_within_range", "caution"} and len(f) == 12
-    # a model that never sees diminishing returns and never cautions
     none = flag_recovery(truth, saturates={n: False for n in NAMES}, caution={n: False for n in NAMES})
     wrong = none.query("not match")
     assert set(wrong.query("flag == 'saturates_within_range'")["channel"]) == {"direct_mail", "search", "video"}
@@ -87,7 +85,6 @@ def test_flags_are_graded_both_ways(panel):
     assert not report.passed
     assert set(report.table().query("not passed")["name"]) == {
         "saturates_within_range flag matches truth", "caution flag matches truth"}
-    # sequences work and are positional
     seq = flag_recovery(truth, saturates=[sat[n] for n in NAMES])
     assert seq["match"].all()
 
